@@ -5,6 +5,8 @@ import { createAuthRouter } from './auth/router.ts';
 import { createTokens } from './auth/tokens.ts';
 import type { JwtSecrets } from './config/env.ts';
 import { createSudokuRouter } from './sudoku/router.ts';
+import { createRankedRouter } from './ranked/router.ts';
+import { createScoresRouter } from './scores/router.ts';
 
 interface AuthOptions {
   pool: Pool;
@@ -24,6 +26,9 @@ export function createApp(auth?: AuthOptions) {
     const authenticate = requireLiveSession(auth.pool, tokens);
     app.use('/api/auth', createAuthRouter(auth.pool, tokens, authenticate));
     app.use('/api/games/sudoku', createSudokuRouter(auth.pool, authenticate));
+    app.use('/api/games/puzzle', createRankedRouter(auth.pool, authenticate, 'puzzle'));
+    app.use('/api/games/caro', createRankedRouter(auth.pool, authenticate, 'caro'));
+    app.use('/api', createScoresRouter(auth.pool, authenticate));
   }
 
   return app;

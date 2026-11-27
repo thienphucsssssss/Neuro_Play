@@ -1,4 +1,5 @@
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import { transact } from '../config/transaction.ts';
 import { generateSudoku } from './generator.ts';
 import type { SudokuDifficulty } from './generator.ts';
 
@@ -43,24 +44,6 @@ export class SudokuRequestError extends Error {
 }
 
 const scoreMaximums: Record<SudokuDifficulty, number> = { easy: 1000, medium: 1500, hard: 2000 };
-
-async function transact<T>(pool: Pool, operation: (connection: PoolConnection) => Promise<T>): Promise<T> {
-  const connection = await pool.getConnection();
-  try {
-    await connection.query("SET time_zone = '+00:00'");
-    await connection.beginTransaction();
-    try {
-      const result = await operation(connection);
-      await connection.commit();
-      return result;
-    } catch (error) {
-      await connection.rollback();
-      throw error;
-    }
-  } finally {
-    connection.release();
-  }
-}
 
 export function startSudoku(pool: Pool, userId: string, difficulty: SudokuDifficulty, seed: string, puzzle: number[]) {
   return transact(pool, async (connection) => {

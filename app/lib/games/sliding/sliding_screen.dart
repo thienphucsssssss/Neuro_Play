@@ -84,7 +84,7 @@ class _SlidingScreenState extends State<SlidingScreen> {
                     LocalGameMetric(label: 'Số bước', value: '${_game.moves}'),
                   ],
                 ),
-                _SlidingGrid(
+                SlidingGrid(
                   board: board,
                   hint: _game.hint,
                   onSlide: _game.slide,
@@ -116,16 +116,17 @@ class _SlidingScreenState extends State<SlidingScreen> {
   );
 }
 
-class _SlidingGrid extends StatelessWidget {
-  const _SlidingGrid({
+class SlidingGrid extends StatelessWidget {
+  const SlidingGrid({
     required this.board,
     required this.hint,
     required this.onSlide,
+    super.key,
   });
 
   final SlidingBoard board;
   final int? hint;
-  final ValueChanged<int> onSlide;
+  final ValueChanged<int>? onSlide;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -170,8 +171,8 @@ class _SlidingGrid extends StatelessWidget {
                     child: _NumberTile(
                       tile: tile,
                       hinted: index == hint,
-                      onTap: legal.contains(index)
-                          ? () => onSlide(index)
+                      onTap: onSlide != null && legal.contains(index)
+                          ? () => onSlide!(index)
                           : null,
                     ),
                   );

@@ -8,12 +8,19 @@ import 'auth/auth_screens.dart';
 import 'core/neuro_theme.dart';
 import 'game_home.dart';
 import 'sudoku/sudoku_api.dart';
+import 'scores/competition_api.dart';
 
 class GameApp extends StatelessWidget {
-  const GameApp({required this.checkApi, required this.sudokuApi, super.key});
+  const GameApp({
+    required this.checkApi,
+    required this.sudokuApi,
+    required this.competitionApi,
+    super.key,
+  });
 
   final Future<void> Function() checkApi;
   final SudokuApi sudokuApi;
+  final CompetitionApi competitionApi;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -23,15 +30,24 @@ class GameApp extends StatelessWidget {
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     theme: NeuroTheme.light(),
     debugShowCheckedModeBanner: false,
-    home: _AuthGate(checkApi: checkApi, sudokuApi: sudokuApi),
+    home: _AuthGate(
+      checkApi: checkApi,
+      sudokuApi: sudokuApi,
+      competitionApi: competitionApi,
+    ),
   );
 }
 
 class _AuthGate extends StatelessWidget {
-  const _AuthGate({required this.checkApi, required this.sudokuApi});
+  const _AuthGate({
+    required this.checkApi,
+    required this.sudokuApi,
+    required this.competitionApi,
+  });
 
   final Future<void> Function() checkApi;
   final SudokuApi sudokuApi;
+  final CompetitionApi competitionApi;
 
   @override
   Widget build(BuildContext context) {
@@ -42,6 +58,7 @@ class _AuthGate extends StatelessWidget {
         key: ValueKey(auth.user!.id),
         checkApi: checkApi,
         sudokuApi: sudokuApi,
+        competitionApi: competitionApi,
       ),
       AuthPhase.loading || AuthPhase.retry => Scaffold(
         appBar: AppBar(title: const Text('Neuro Play')),
@@ -74,11 +91,13 @@ class _SignedInNavigator extends StatefulWidget {
   const _SignedInNavigator({
     required this.checkApi,
     required this.sudokuApi,
+    required this.competitionApi,
     super.key,
   });
 
   final Future<void> Function() checkApi;
   final SudokuApi sudokuApi;
+  final CompetitionApi competitionApi;
 
   @override
   State<_SignedInNavigator> createState() => _SignedInNavigatorState();
@@ -99,6 +118,7 @@ class _SignedInNavigatorState extends State<_SignedInNavigator> {
         settings: settings,
         builder: (_) => GameHome(
           sudokuApi: widget.sudokuApi,
+          competitionApi: widget.competitionApi,
           health: HealthStatus(checkApi: widget.checkApi),
         ),
       ),
