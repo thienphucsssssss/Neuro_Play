@@ -46,7 +46,7 @@ let fixtureNumber = 0;
 let schemaReady = false;
 
 before(async () => {
-  for (const file of ['001_initial.sql', '002_auth_sessions.sql', '003_sudoku_progress.sql']) {
+  for (const file of ['001_initial.sql', '002_auth_sessions.sql', '003_sudoku_progress.sql', '004_ranked_games.sql']) {
     const sql = await readFile(new URL(`../sql/${file}`, import.meta.url), 'utf8');
     await pool.query(sql);
   }
@@ -625,5 +625,240 @@ test('Sudoku submit freezes authoritative scores for each difficulty and commits
     assert.equal(Number(saved.finishedOnSolve), 1);
     assert.equal(Number(saved.recordedDuration), expected.durationSec);
     if (difficulty === 'easy') assert.ok(Number(saved.submissionDelay) >= 1);
+  }
+});
+
+async function rankedPlayer(context, request) {
+  const account = credentials();
+  const auth = (endpoint, options) => request('/api/auth/' + endpoint, options);
+  const user = await register(auth, account);
+  const { accessToken } = await login(auth, account);
+  return { user, call: (path, body) => request(path, { body, accessToken }) };
+}
+
+async function rankedNew(call, game, config) {
+  const response = await call('/api/games/' + game + '/new', config);
+  assert.equal(response.status, 201);
+  const round = await response.json();
+  assert.match(round.sessionId, /^[1-9][0-9]*$/);
+  return round;
+}
+
+async function placeNext(call, game, sessionId, moveNo, cellIndex) {
+  return call('/api/games/' + game + '/move', { sessionId, moveNo, cellIndex });
+}
+
+async function fixtureProgress(sessionId, board, moves, seconds) {
+  await pool.execute(
+    `UPDATE ranked_game_progress AS p JOIN game_sessions AS s ON s.id = p.session_id
+     SET p.board = ?, p.move_no = ?, s.started_at = DATE_SUB(CURRENT_TIMESTAMP(3), INTERVAL ? SECOND)
+     WHERE p.session_id = CAST(? AS UNSIGNED)`,
+    [JSON.stringify(board), moves, seconds, sessionId],
+  );
+}
+
+test('ranked sliding puzzle validates ownership and records one authoritative score per solved session', async (context) => {
+  const { request } = await startApi(context);
+  const { user, call } = await rankedPlayer(context, request);
+  const { call: other } = await rankedPlayer(context, request);
+  for (const size of [3, 4]) {
+    const { sessionId, difficulty, board } = await rankedNew(call, 'puzzle', { size });
+    const end = size * size - 1;
+    assert.equal(difficulty, size === 3 ? 'easy' : 'hard');
+    assert.equal(board.length, size * size);
+    assert.equal(new Set(board).size, board.length);
+
+    await sudokuError(await placeNext(other, 'puzzle', sessionId, 1, 0), 404);
+    await sudokuError(await call('/api/games/puzzle/submit', { sessionId }), 409);
+    await sudokuError(await placeNext(call, 'puzzle', sessionId, 2, 0), 409);
+    await sudokuError(await call('/api/games/puzzle/move', { sessionId, moveNo: 1, cellIndex: 0, durationSec: 0 }), 400);
+
+    const almost = board.map((_, index) => (index + 1) % board.length);
+    [almost[end - 1], almost[end]] = [almost[end], almost[end - 1]];
+    await fixtureProgress(sessionId, almost, 0, size === 3 ? 30 : 2000);
+    await sudokuError(await placeNext(call, 'puzzle', sessionId, 1, 0), 422);
+
+    const receipts = await Promise.all(
+      [0, 1].map(() => placeNext(call, 'puzzle', sessionId, 1, end)),
+    );
+    for (const response of receipts) assert.equal(response.status, 200);
+    const [first, retry] = await Promise.all(receipts.map((response) => response.json()));
+    assert.deepEqual(retry, first);
+    assert.equal(first.moveCount, 1);
+    assert.equal(first.outcome, 'solved');
+    await sudokuError(await placeNext(call, 'puzzle', sessionId, 1, end - 1), 409);
+
+    const submissions = await Promise.all(
+      [0, 1].map(() => call('/api/games/puzzle/submit', { sessionId })),
+    );
+    for (const response of submissions) assert.equal(response.status, 200);
+    const [a, b] = await Promise.all(submissions.map((response) => response.json()));
+    assert.deepEqual(a, b);
+    assert.equal(a.durationSec, first.elapsedSec);
+    assert.equal(a.score, Math.max(0, (size === 3 ? 1000 : 2000) - 2 * a.durationSec - 5));
+    assert.equal(a.moveCount, 1);
+    assert.deepEqual(await (await placeNext(call, 'puzzle', sessionId, 1, end)).json(), first);
+    const [rows] = await pool.execute(
+      `SELECT s.score, s.duration_sec, g.status
+       FROM scores AS s JOIN game_sessions AS g ON g.id = s.session_id
+       WHERE s.session_id = CAST(? AS UNSIGNED) AND s.user_id = CAST(? AS UNSIGNED)`,
+      [sessionId, user.id],
+    );
+    assert.deepEqual(rows, [{ score: a.score, duration_sec: a.durationSec, status: 'completed' }]);
+  }
+  const history = await (await call('/api/scores/me?game=puzzle')).json();
+  assert.deepEqual(history.entries.map(({ difficulty, moveCount }) => [difficulty, moveCount]), [
+    ['hard', 1], ['easy', 1],
+  ]);
+});
+
+test('ranked Caro plays server turns for all levels, preserves outcomes, and ranks wins only', async (context) => {
+  const { request } = await startApi(context);
+  const { call, user } = await rankedPlayer(context, request);
+  for (const difficulty of ['easy', 'medium', 'hard']) {
+    const { sessionId, board } = await rankedNew(call, 'caro', { difficulty });
+    assert.deepEqual(board, Array(225).fill(0));
+    let played = 112;
+    let response;
+    if (difficulty === 'medium') {
+      const results = await Promise.all([112, 113].map(async (cell) =>
+        ({ cell, response: await placeNext(call, 'caro', sessionId, 1, cell) })));
+      assert.deepEqual(results.map(({ response }) => response.status).sort(), [200, 409]);
+      ({ cell: played, response } = results.find(({ response }) => response.status === 200));
+    } else {
+      response = await placeNext(call, 'caro', sessionId, 1, played);
+    }
+    assert.equal(response.status, 200);
+    const receipt = await response.json();
+    assert.equal(receipt.moveCount, 2);
+    assert.equal(receipt.board[played], 1);
+    assert.equal(receipt.board[receipt.computerCellIndex], 2);
+    assert.deepEqual(await (await placeNext(call, 'caro', sessionId, 1, played)).json(), receipt);
+    await sudokuError(await placeNext(call, 'caro', sessionId, 2, played), 422);
+  }
+
+  const win = Array(225).fill(0);
+  const loss = Array(225).fill(0);
+  for (const i of [0, 1, 2, 3]) win[i] = 1;
+  for (const i of [30, 45, 60, 75]) win[i] = 2;
+  for (const i of [8, 24, 41, 52]) loss[i] = 1;
+  for (const i of [108, 109, 110, 111]) loss[i] = 2;
+  const draw = Array.from({ length: 225 }, (_, i) => (Math.floor(i / 15) + 2 * (i % 15)) % 4 < 2 ? 1 : 2);
+  draw[0] = 0;
+
+  const saved = [];
+  for (const [outcome, board, completedMoves, index] of [
+    ['win', win, 4, 4], ['loss', loss, 4, 6], ['draw', draw, 112, 0],
+  ]) {
+    const { sessionId } = await rankedNew(call, 'caro', { difficulty: 'easy' });
+    await fixtureProgress(sessionId, board, completedMoves, 20);
+    const response = await placeNext(call, 'caro', sessionId, completedMoves + 1, index);
+    assert.equal(response.status, 200);
+    const receipt = await response.json();
+    assert.equal(receipt.outcome, outcome);
+    const result = await call('/api/games/caro/submit', { sessionId });
+    assert.equal(result.status, 200);
+    const score = await result.json();
+    assert.equal(score.outcome, outcome);
+    assert.equal(score.durationSec, receipt.elapsedSec);
+    assert.equal(score.score, outcome === 'win' ? 1000 - 2 * score.durationSec : 0);
+    saved.push(score);
+  }
+
+  const history = await (await call('/api/scores/me?game=caro')).json();
+  assert.deepEqual(history.entries.slice(0, 3).map((entry) => entry.outcome), ['draw', 'loss', 'win']);
+  assert.deepEqual(history.entries.slice(0, 3).map((entry) => entry.moveCount), [225, 10, 9]);
+  assert.deepEqual(history.stats.find((stat) => stat.game === 'caro'), {
+    game: 'caro', played: 3, bestScore: saved[0].score, wins: 1,
+  });
+  const response = await call('/api/leaderboard?game=caro&difficulty=easy&period=all');
+  assert.equal(response.status, 200);
+  const board = await response.json();
+  assert.equal(board.me.score, saved[0].score);
+  assert.equal(board.me.userId, user.id);
+  assert.equal(board.entries.filter((entry) => entry.userId === user.id).length, 1);
+  const sql = 'UPDATE ranked_game_progress SET outcome = ? WHERE session_id = CAST(? AS UNSIGNED)';
+  await pool.execute(sql, ['draw', saved[0].sessionId]); // Leave only non-winning scores for this player.
+  const withoutWins = await (await call('/api/leaderboard?game=caro&difficulty=easy&period=all')).json();
+  assert.equal(withoutWins.me, null);
+});
+
+async function seedSudokuScore(userId, difficulty, finishedAt, score, durationSec) {
+  const [session] = await pool.execute(
+    `INSERT INTO game_sessions (user_id, game_id, difficulty, started_at, finished_at, status)
+     SELECT CAST(? AS UNSIGNED), id, ?, FROM_UNIXTIME(?) - INTERVAL 1 MINUTE, FROM_UNIXTIME(?), 'completed'
+     FROM games WHERE code = 'sudoku'`,
+    [userId, difficulty, finishedAt / 1000, finishedAt / 1000],
+  );
+  await pool.execute(
+    `INSERT INTO scores (session_id, user_id, game_id, difficulty, score, duration_sec, mistakes, created_at)
+     SELECT id, user_id, game_id, difficulty, ?, ?, 0, finished_at FROM game_sessions WHERE id = CAST(? AS UNSIGNED)`,
+    [score, durationSec, String(session.insertId)],
+  );
+}
+
+test('leaderboard ranks one best legacy Sudoku score per player and returns your rank outside page one', async (context) => {
+  const { request } = await startApi(context);
+  const { user, call } = await rankedPlayer(context, request);
+  const done = Date.now() - 500;
+  const playerIds = [];
+  for (let i = 0; i < 21; i++) {
+    const { username, email } = credentials();
+    const [player] = await pool.execute(
+      'INSERT INTO users (username, email, password_hash, display_name) VALUES (?, ?, ?, ?)',
+      [username, email, 'fixture', 'Người chơi ' + i],
+    );
+    const id = String(player.insertId);
+    playerIds.push(id);
+    await seedSudokuScore(id, 'hard', done, i < 2 ? 20000 : 20000 - i, 30);
+  }
+  await seedSudokuScore(playerIds[0], 'hard', done + 20, 20000, 31);
+  await seedSudokuScore(user.id, 'hard', done, 15000, 20);
+  const path = '/api/leaderboard?game=sudoku&difficulty=hard&period=all';
+  await sudokuError(await request(path), 401);
+  await sudokuError(await call('/api/leaderboard?game=puzzle&difficulty=medium&period=all'), 400);
+  const first = await (await call(path)).json();
+  assert.equal(first.entries.length, 20);
+  assert.equal(first.nextPage, 2);
+  assert.deepEqual(first.entries.slice(0, 2).map((row) => row.userId), playerIds.slice(0, 2));
+  assert.equal(first.entries[0].durationSec, 30);
+  assert.equal(first.me.userId, user.id);
+  assert.equal(first.me.rank, 22);
+  assert.equal(first.entries.some((row) => row.mine), false);
+  assert.equal(Object.hasOwn(first.entries[0], 'email'), false);
+  const second = await (await call(path + '&page=2&asOf=' + first.asOf)).json();
+  assert.deepEqual(second.entries.slice(0, 2).map((row) => row.rank), [21, 22]);
+  assert.deepEqual(second.me, first.me);
+  const own = await (await call('/api/scores/me')).json();
+  assert.equal(own.entries[0].score, 15000);
+  assert.equal(own.entries[0].outcome, 'solved');
+  assert.equal(own.entries[0].moveCount, null);
+
+  for (let i = 1; i <= 22; i++) {
+    await seedSudokuScore(user.id, 'easy', done - i * 1000, 300 + i, 40);
+  }
+  const firstHistory = await (await call('/api/scores/me?game=sudoku')).json();
+  const nextHistory = await (await call('/api/scores/me?game=sudoku&page=2')).json();
+  assert.equal(firstHistory.entries.length, 20);
+  assert.equal(firstHistory.nextPage, 2);
+  assert.equal(nextHistory.entries.length, 3);
+  assert.equal(nextHistory.nextPage, null);
+  assert.equal(new Set([...firstHistory.entries, ...nextHistory.entries].map((row) => row.sessionId)).size, 23);
+  assert.ok(firstHistory.entries.at(-1).finishedAt > nextHistory.entries[0].finishedAt);
+});
+
+test('leaderboard filters by Vietnam week and month boundaries using final-move timestamp', async (context) => {
+  const { request } = await startApi(context);
+  const { user, call } = await rankedPlayer(context, request);
+  // Monday and the first day of the month are both midnight in Vietnam.
+  const boundary = Date.parse('2024-06-30T17:00:00Z');
+  await seedSudokuScore(user.id, 'medium', boundary - 1000, 125, 15);
+  await seedSudokuScore(user.id, 'medium', boundary, 100, 10);
+  for (const period of ['week', 'month', 'all']) {
+    const response = await call('/api/leaderboard?game=sudoku&difficulty=medium&period=' + period +
+      '&asOf=' + (boundary + 3600000));
+    assert.equal(response.status, 200);
+    const board = await response.json();
+    assert.equal(board.me.score, period === 'all' ? 125 : 100);
   }
 });

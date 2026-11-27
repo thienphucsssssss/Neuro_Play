@@ -7,16 +7,24 @@ import 'auth/auth_controller.dart';
 import 'core/neuro_theme.dart';
 import 'core/practice_progress.dart';
 import 'core/practice_widgets.dart';
-import 'games/caro/caro_screen.dart';
-import 'games/sliding/sliding_screen.dart';
+import 'games/ranked/ranked_screen.dart';
+import 'scores/competition_api.dart';
+import 'scores/leaderboard_pane.dart';
+import 'scores/profile_pane.dart';
 import 'sudoku/sudoku_api.dart';
 import 'sudoku/sudoku_puzzle.dart';
 import 'sudoku/sudoku_screen.dart';
 
 class GameHome extends StatefulWidget {
-  const GameHome({required this.sudokuApi, required this.health, super.key});
+  const GameHome({
+    required this.sudokuApi,
+    required this.competitionApi,
+    required this.health,
+    super.key,
+  });
 
   final SudokuApi sudokuApi;
+  final CompetitionApi competitionApi;
   final Widget health;
 
   @override
@@ -24,9 +32,6 @@ class GameHome extends StatefulWidget {
 }
 
 class _GameHomeState extends State<GameHome> {
-  final _todaySection = GlobalKey();
-  final _practiceSection = GlobalKey();
-  final _gamesSection = GlobalKey();
   late final AppLifecycleListener _lifecycle;
   late final PracticeStore _store;
   late Future<void> _load;
@@ -36,6 +41,7 @@ class _GameHomeState extends State<GameHome> {
   bool _saveFailed = false;
   bool _openingSudoku = false;
   int _destination = 0;
+  final _visited = <int>{0};
 
   @override
   void initState() {
@@ -111,70 +117,22 @@ class _GameHomeState extends State<GameHome> {
   }
 
   void _navigate(int index) {
-    setState(() => _destination = index);
-    final target = [_todaySection, _gamesSection, _practiceSection][index];
-    if (target.currentContext case final context?) {
-      unawaited(
-        Scrollable.ensureVisible(
-          context,
-          duration: MediaQuery.disableAnimationsOf(context)
-              ? Duration.zero
-              : const Duration(milliseconds: 180),
-          curve: Curves.easeOut,
-        ),
-      );
-    }
+    if (index == _destination) return;
+    setState(() {
+      _destination = index;
+      _visited.add(index);
+    });
   }
 
-  void _openProfile() {
-    showModalBottomSheet<void>(
-      context: context,
-      useSafeArea: true,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (_) => Consumer<AuthController>(
-        builder: (context, auth, _) {
-          final user = auth.user;
-          if (user == null) return const SizedBox.shrink();
-          return SafeArea(
-            top: false,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'Hồ sơ',
-                    style: Theme.of(context).textTheme.headlineSmall,
-                  ),
-                  const SizedBox(height: 12),
-                  Text('Xin chào, ${user.displayName}'),
-                  Text('@${user.username}'),
-                  const SizedBox(height: 16),
-                  widget.health,
-                  if (auth.message case final message?)
-                    Semantics(liveRegion: true, child: Text(message)),
-                  if (auth.profileRetry)
-                    TextButton(
-                      onPressed: auth.busy ? null : auth.reloadProfile,
-                      child: const Text('Tải lại hồ sơ'),
-                    ),
-                  const SizedBox(height: 16),
-                  OutlinedButton(
-                    onPressed: auth.busy
-                        ? null
-                        : () {
-                            Navigator.of(context).pop();
-                            unawaited(auth.logout());
-                          },
-                    child: const Text('Đăng xuất'),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
+  void _openGame(ScoreGame game) {
+    final auth = context.read<AuthController>();
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => GameModeScreen(
+          game: game,
+          api: widget.competitionApi,
+          authorize: auth.requestWithSession,
+        ),
       ),
     );
   }
@@ -185,7 +143,6 @@ class _GameHomeState extends State<GameHome> {
     final today = DateTime.now();
     final progress = _progress;
     final daily = _DailyChallenge(
-      key: _todaySection,
       completed: progress?.practicedOn(today) ?? false,
       onPlay: auth.busy
           ? null
@@ -194,73 +151,95 @@ class _GameHomeState extends State<GameHome> {
     final practice = _practice(today, progress);
     return Scaffold(
       appBar: AppBar(
-        title: const Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.dashboard_rounded, color: NeuroTheme.primary, size: 27),
-            SizedBox(width: 8),
-            Flexible(child: Text('Neuro Play')),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Hồ sơ',
-            onPressed: _openProfile,
-            icon: const Icon(Icons.account_circle_outlined),
+        title: switch (_destination) {
+          1 => const Text('Bảng xếp hạng'),
+          2 => const Text('Hồ sơ'),
+          _ => const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.dashboard_rounded,
+                color: NeuroTheme.primary,
+                size: 27,
+              ),
+              SizedBox(width: 8),
+              Flexible(child: Text('Neuro Play')),
+            ],
           ),
-          const SizedBox(width: 8),
-        ],
+        },
       ),
       body: SafeArea(
         bottom: false,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final wide = constraints.maxWidth >= 720;
-            final gutter = constraints.maxWidth >= 600
-                ? 24.0
-                : NeuroTheme.gutter;
-            return SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(gutter, 16, gutter, 32),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 960),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (wide)
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Expanded(flex: 7, child: daily),
-                            const SizedBox(width: 24),
-                            Expanded(flex: 4, child: practice),
+        child: IndexedStack(
+          index: _destination,
+          children: [
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final wide = constraints.maxWidth >= 720;
+                final gutter = constraints.maxWidth >= 600
+                    ? 24.0
+                    : NeuroTheme.gutter;
+                return SingleChildScrollView(
+                  primary: false,
+                  padding: EdgeInsets.fromLTRB(gutter, 16, gutter, 32),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 960),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (wide)
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Expanded(flex: 7, child: daily),
+                                const SizedBox(width: 24),
+                                Expanded(flex: 4, child: practice),
+                              ],
+                            )
+                          else ...[
+                            daily,
+                            const SizedBox(height: 16),
+                            practice,
                           ],
-                        )
-                      else ...[
-                        daily,
-                        const SizedBox(height: 16),
-                        practice,
-                      ],
-                      const SizedBox(height: 24),
-                      _SkillLibrary(
-                        key: _gamesSection,
-                        onSudoku: auth.busy ? null : _play,
+                          const SizedBox(height: 24),
+                          _SkillLibrary(
+                            onSudoku: auth.busy ? null : _play,
+                            onPuzzle: () => _openGame(ScoreGame.puzzle),
+                            onCaro: () => _openGame(ScoreGame.caro),
+                          ),
+                          if (auth.message case final message?) ...[
+                            const SizedBox(height: 12),
+                            Semantics(liveRegion: true, child: Text(message)),
+                          ],
+                          if (auth.profileRetry)
+                            TextButton(
+                              onPressed: auth.busy ? null : auth.reloadProfile,
+                              child: const Text('Tải lại hồ sơ'),
+                            ),
+                        ],
                       ),
-                      if (auth.message case final message?) ...[
-                        const SizedBox(height: 12),
-                        Semantics(liveRegion: true, child: Text(message)),
-                      ],
-                      if (auth.profileRetry)
-                        TextButton(
-                          onPressed: auth.busy ? null : auth.reloadProfile,
-                          child: const Text('Tải lại hồ sơ'),
-                        ),
-                    ],
+                    ),
                   ),
-                ),
-              ),
-            );
-          },
+                );
+              },
+            ),
+            if (_visited.contains(1))
+              LeaderboardPane(
+                api: widget.competitionApi,
+                active: _destination == 1,
+              )
+            else
+              const SizedBox.shrink(),
+            if (_visited.contains(2))
+              ProfilePane(
+                api: widget.competitionApi,
+                health: widget.health,
+                active: _destination == 2,
+              )
+            else
+              const SizedBox.shrink(),
+          ],
         ),
       ),
       bottomNavigationBar: NavigationBar(
@@ -268,13 +247,16 @@ class _GameHomeState extends State<GameHome> {
         onDestinationSelected: _navigate,
         destinations: const [
           NavigationDestination(
-            icon: Icon(Icons.calendar_today_outlined),
-            label: 'Hôm nay',
+            icon: Icon(Icons.home_outlined),
+            label: 'Trang chủ',
           ),
-          NavigationDestination(icon: Icon(Icons.grid_view), label: 'Trò chơi'),
           NavigationDestination(
-            icon: Icon(Icons.bar_chart_outlined),
-            label: 'Tiến độ',
+            icon: Icon(Icons.leaderboard_outlined),
+            label: 'Xếp hạng',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.account_circle_outlined),
+            label: 'Hồ sơ',
           ),
         ],
       ),
@@ -282,11 +264,12 @@ class _GameHomeState extends State<GameHome> {
   }
 
   Widget _practice(DateTime today, PracticeProgress? progress) => Padding(
-    key: _practiceSection,
     padding: const EdgeInsets.symmetric(vertical: 12),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        const Text('Tiến độ Sudoku trên thiết bị'),
+        const SizedBox(height: 4),
         if (progress != null) ...[
           Text(
             progress.streak(today) == 0
@@ -328,11 +311,7 @@ class _GameHomeState extends State<GameHome> {
 }
 
 class _DailyChallenge extends StatelessWidget {
-  const _DailyChallenge({
-    required this.completed,
-    required this.onPlay,
-    super.key,
-  });
+  const _DailyChallenge({required this.completed, required this.onPlay});
 
   final bool completed;
   final VoidCallback? onPlay;
@@ -499,9 +478,15 @@ class _DailyArt extends StatelessWidget {
 }
 
 class _SkillLibrary extends StatelessWidget {
-  const _SkillLibrary({required this.onSudoku, super.key});
+  const _SkillLibrary({
+    required this.onSudoku,
+    required this.onPuzzle,
+    required this.onCaro,
+  });
 
   final VoidCallback? onSudoku;
+  final VoidCallback onPuzzle;
+  final VoidCallback onCaro;
 
   @override
   Widget build(BuildContext context) {
@@ -535,9 +520,7 @@ class _SkillLibrary extends StatelessWidget {
             icon: Icons.dashboard_customize_outlined,
             color: NeuroTheme.sliding,
             background: NeuroTheme.slidingFill,
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const SlidingScreen()),
-            ),
+            onTap: onPuzzle,
           ),
         ],
       ),
@@ -550,9 +533,7 @@ class _SkillLibrary extends StatelessWidget {
             icon: Icons.close,
             color: NeuroTheme.caro,
             background: NeuroTheme.caroFill,
-            onTap: () => Navigator.of(
-              context,
-            ).push(MaterialPageRoute<void>(builder: (_) => const CaroScreen())),
+            onTap: onCaro,
           ),
         ],
       ),

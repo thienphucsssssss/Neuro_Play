@@ -1,0 +1,227 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:game_tri_tue/auth/auth_controller.dart';
+import 'package:game_tri_tue/auth/auth_models.dart';
+import 'package:game_tri_tue/core/neuro_theme.dart';
+import 'package:game_tri_tue/scores/competition_api.dart';
+import 'package:game_tri_tue/scores/leaderboard_pane.dart';
+import 'package:game_tri_tue/scores/profile_pane.dart';
+import 'package:game_tri_tue/scores/score_paging.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+void main() {
+  test('new filters discard a late response and later pages deduplicate displayed rows', () async {
+    final old = Completer<_Page>();
+    var calls = 0;
+    final pager = ScorePaging<String, _Page>(
+      fetch: (page) async {
+        if (calls++ == 0) return old.future;
+        return page == 1
+            ? (items: ['new'], next: 2)
+            : (items: ['new', 'next'], next: null);
+      },
+      items: (page) => page.items,
+      next: (page) => page.next,
+      id: (row) => row,
+    );
+    addTearDown(pager.dispose);
+    final stale = pager.refresh();
+    await pager.refresh(clear: true);
+    old.complete((items: ['old'], next: null));
+    await stale;
+    expect(pager.rows, ['new']);
+    await pager.loadMore();
+    expect(pager.rows, ['new', 'next']);
+  });
+
+  testWidgets(
+    'leaderboard shows own rank outside the first page and refreshes filters',
+    (tester) async {
+      final api = _Competition();
+      final auth = await _authenticate();
+      addTearDown(auth.dispose);
+      _smallWindow(tester);
+      await tester.pumpWidget(
+        _page(auth, LeaderboardPane(api: api, active: true)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('#22 · Mai · Bạn'), findsOneWidget);
+      await tester.ensureVisible(find.text('Tải thêm'));
+      await tester.tap(find.text('Tải thêm'));
+      await tester.pumpAndSettle();
+      expect(api.calls.last, (ScoreGame.sudoku, 2, 123));
+      await tester.tap(find.byType(DropdownButton<ScoreGame>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cờ Caro').last);
+      await tester.pumpAndSettle();
+      expect(api.calls.last, (ScoreGame.caro, 1, null));
+      expect(find.text('Bạn chưa có hạng trong bộ lọc này.'), findsOneWidget);
+      final oldCount = api.calls.length;
+      await tester.drag(find.byType(ListView), const Offset(0, 360));
+      await tester.pumpAndSettle();
+      expect(api.calls.length, oldCount + 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('profile renders Caro outcomes and can filter personal history', (
+    tester,
+  ) async {
+    final api = _Competition();
+    final auth = await _authenticate();
+    addTearDown(auth.dispose);
+    _smallWindow(tester);
+    await tester.pumpWidget(
+      _page(
+        auth,
+        ProfilePane(api: api, health: const SizedBox(), active: true),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final detail = find.textContaining('Hòa · 225 nước');
+    await tester.ensureVisible(detail);
+    expect(detail, findsOneWidget);
+    expect(find.textContaining('Lịch sử điểm'), findsOneWidget);
+
+    final puzzle = find.widgetWithText(ChoiceChip, 'Xếp hình');
+    await tester.ensureVisible(puzzle);
+    await tester.tap(puzzle);
+    await tester.pumpAndSettle();
+    expect(api.historyFilter, ScoreGame.puzzle);
+    expect(find.text('Chưa có ván đã lưu cho lựa chọn này.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+typedef _Page = ({List<String> items, int? next});
+
+void _smallWindow(WidgetTester tester) {
+  tester.view.physicalSize = const Size(320, 680);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+Widget _page(AuthController auth, Widget pane) => ChangeNotifierProvider.value(
+  value: auth,
+  child: MaterialApp(
+    theme: NeuroTheme.light(),
+    home: Scaffold(body: pane),
+  ),
+);
+
+Future<AuthController> _authenticate() async {
+  final controller = AuthController(api: _Auth(), tokenStore: _Store());
+  await controller.login('mai', 'password-for-test');
+  return controller;
+}
+
+class _Auth implements AuthApi {
+  @override
+  Future<AuthTokens> login(String identifier, String password) async =>
+      const AuthTokens(accessToken: 'access', refreshToken: 'refresh');
+
+  @override
+  Future<AuthUser> me(String accessToken) async => const AuthUser(
+    id: '1',
+    username: 'mai',
+    email: 'mai@example.test',
+    displayName: 'Mai',
+    avatarUrl: null,
+  );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Store implements RefreshTokenStore {
+  @override
+  Future<void> write(String token) async {}
+  @override
+  Future<void> clear() async {}
+  @override
+  Future<String?> read() async => null;
+}
+
+class _Competition implements CompetitionApi {
+  final calls = <(ScoreGame, int, int?)>[];
+  ScoreGame? historyFilter;
+
+  @override
+  Future<LeaderboardPage> leaderboard(
+    String token,
+    ScoreFilter filter,
+    int page,
+    int? asOf,
+  ) async {
+    calls.add((filter.game, page, asOf));
+    if (filter.game == ScoreGame.caro) {
+      return const LeaderboardPage(
+        entries: [],
+        me: null,
+        nextPage: null,
+        asOf: 123,
+      );
+    }
+    const me = LeaderboardEntry(
+      userId: '1',
+      displayName: 'Mai',
+      avatarUrl: null,
+      rank: 22,
+      score: 700,
+      durationSec: 25,
+      mine: true,
+    );
+    return LeaderboardPage(
+      entries: page == 1
+          ? const [
+              LeaderboardEntry(
+                userId: '2',
+                displayName: 'An',
+                avatarUrl: null,
+                rank: 1,
+                score: 900,
+                durationSec: 15,
+                mine: false,
+              ),
+            ]
+          : const [me],
+      me: me,
+      nextPage: page == 1 ? 2 : null,
+      asOf: 123,
+    );
+  }
+
+  @override
+  Future<ScoreHistoryPage> scoreHistory(
+    String token,
+    ScoreGame? game,
+    int page,
+  ) async {
+    historyFilter = game;
+    return ScoreHistoryPage(
+      entries: game == ScoreGame.puzzle
+          ? []
+          : [
+              ScoreHistoryEntry(
+                sessionId: '25',
+                game: ScoreGame.caro,
+                difficulty: ScoreDifficulty.easy,
+                score: 0,
+                durationSec: 202,
+                mistakes: 0,
+                moveCount: 225,
+                outcome: RoundOutcome.draw,
+                finishedAt: DateTime.utc(2026, 11, 20),
+              ),
+            ],
+      stats: const [],
+      nextPage: null,
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}

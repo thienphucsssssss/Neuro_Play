@@ -1,10 +1,11 @@
 import 'package:dio/dio.dart';
 
 import '../auth/auth_models.dart';
+import '../scores/competition_api.dart';
 import '../sudoku/sudoku_api.dart';
 import '../sudoku/sudoku_puzzle.dart';
 
-class ApiClient implements AuthApi, SudokuApi {
+class ApiClient implements AuthApi, SudokuApi, CompetitionApi {
   final _http = Dio(
     BaseOptions(
       baseUrl: const String.fromEnvironment(
@@ -22,6 +23,102 @@ class ApiClient implements AuthApi, SudokuApi {
       throw StateError('Unexpected response from /health');
     }
   }
+
+  @override
+  Future<RankedStart> startRanked(
+    String token,
+    ScoreGame game,
+    ScoreDifficulty difficulty,
+  ) => _competition(
+    '/api/games/${game.name}/new',
+    token,
+    RankedStart.fromJson,
+    body: game == ScoreGame.puzzle
+        ? {'size': difficulty == ScoreDifficulty.easy ? 3 : 4}
+        : {'difficulty': difficulty.name},
+  );
+
+  @override
+  Future<RankedReceipt> moveRanked(
+    String token,
+    ScoreGame game,
+    RankedMove move,
+  ) => _competition(
+    '/api/games/${game.name}/move',
+    token,
+    RankedReceipt.fromJson,
+    body: {
+      'sessionId': move.sessionId,
+      'moveNo': move.moveNo,
+      'cellIndex': move.cellIndex,
+    },
+  );
+
+  @override
+  Future<RankedResult> submitRanked(
+    String token,
+    ScoreGame game,
+    String sessionId,
+  ) => _competition(
+    '/api/games/${game.name}/submit',
+    token,
+    RankedResult.fromJson,
+    body: {'sessionId': sessionId},
+  );
+
+  @override
+  Future<LeaderboardPage> leaderboard(
+    String token,
+    ScoreFilter filter,
+    int page,
+    int? asOf,
+  ) => _competition(
+    '/api/leaderboard',
+    token,
+    LeaderboardPage.fromJson,
+    query: {
+      'game': filter.game.name,
+      'difficulty': filter.difficulty.name,
+      'period': filter.period.name,
+      'page': page,
+      'asOf': ?asOf,
+    },
+  );
+
+  @override
+  Future<ScoreHistoryPage> scoreHistory(
+    String token,
+    ScoreGame? game,
+    int page,
+  ) => _competition(
+    '/api/scores/me',
+    token,
+    ScoreHistoryPage.fromJson,
+    query: {'page': page, if (game != null) 'game': game.name},
+  );
+
+  Future<T> _competition<T>(
+    String path,
+    String token,
+    T Function(Map<String, dynamic>) decode, {
+    Map<String, Object>? body,
+    Map<String, Object>? query,
+  }) => _request(() async {
+    final response = await _http.request<Map<String, dynamic>>(
+      path,
+      data: body,
+      queryParameters: query,
+      options: Options(
+        method: body == null ? 'GET' : 'POST',
+        headers: {'Authorization': 'Bearer $token'},
+      ),
+    );
+    final data = response.data;
+    if (data == null) {
+      throw const FormatException('Missing competition response');
+    }
+    return decode(data);
+  });
 
   @override
   Future<SudokuPuzzle> newSudoku(

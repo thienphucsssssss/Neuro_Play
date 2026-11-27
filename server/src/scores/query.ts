@@ -1,0 +1,126 @@
+import type { Pool, RowDataPacket } from 'mysql2/promise';
+import type { Difficulty, ScoreGame, RankedOutcome } from '../ranked/rules.ts';
+
+export const scorePageSize = 20;
+export type Period = 'week' | 'month' | 'all';
+
+interface Candidate extends RowDataPacket {
+  userId: string;
+  displayName: string;
+  avatarUrl: string | null;
+  rank: number | string;
+  score: number;
+  durationSec: number;
+}
+
+interface HistoryRow extends RowDataPacket {
+  sessionId: string;
+  game: ScoreGame;
+  difficulty: Difficulty;
+  score: number;
+  durationSec: number;
+  mistakes: number;
+  moveCount: number | string | null;
+  outcome: RankedOutcome;
+  finishedSeconds: number | string;
+}
+
+export function periodStart(period: Period, asOf: number): number | null {
+  if (period === 'all') return null;
+  const vietnamOffset = 7 * 60 * 60 * 1000;
+  const local = new Date(asOf + vietnamOffset);
+  const day = period === 'month' ? 1 : local.getUTCDate() - (local.getUTCDay() + 6) % 7;
+  return Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), day) - vietnamOffset;
+}
+
+export async function leaderboard(
+  pool: Pool,
+  userId: string,
+  filter: { game: ScoreGame; difficulty: Difficulty; period: Period; page: number; asOf: number },
+) {
+  const { game, difficulty, period, page, asOf } = filter;
+  const from = periodStart(period, asOf);
+  const offset = (page - 1) * scorePageSize;
+  const order = 'score DESC, duration_sec ASC, finished_at ASC, session_id ASC';
+
+  const [data] = await pool.execute<Candidate[]>(
+    `WITH best AS (
+       SELECT p.user_id, p.score, p.duration_sec, g.finished_at, p.session_id,
+              ROW_NUMBER() OVER (
+                PARTITION BY p.user_id
+                ORDER BY p.score DESC, p.duration_sec ASC, g.finished_at ASC, p.session_id ASC
+              ) AS best_per_user
+       FROM scores AS p JOIN game_sessions AS g ON g.id = p.session_id
+       LEFT JOIN ranked_game_progress AS r ON r.session_id = p.session_id
+       WHERE p.game_id = (SELECT id FROM games WHERE code = ?) AND p.difficulty = ?
+         AND g.status = 'completed' AND g.finished_at <= FROM_UNIXTIME(?)
+         AND p.created_at <= FROM_UNIXTIME(?)
+         AND (? <> 'caro' OR r.outcome = 'win')
+         ${from === null ? '' : 'AND g.finished_at >= FROM_UNIXTIME(?)'}
+     ), ranked AS (
+       SELECT user_id, score, duration_sec, ROW_NUMBER() OVER (ORDER BY ${order}) AS position
+       FROM best WHERE best_per_user = 1
+     )
+     SELECT CAST(r.user_id AS CHAR) AS userId, u.display_name AS displayName,
+            u.avatar_url AS avatarUrl, r.position AS \`rank\`, r.score, r.duration_sec AS durationSec
+     FROM ranked AS r JOIN users AS u ON u.id = r.user_id
+     WHERE (r.position > ? AND r.position <= ?) OR r.user_id = CAST(? AS UNSIGNED)
+     ORDER BY r.position`,
+    [game, difficulty, asOf / 1000, asOf / 1000, game, ...(from === null ? [] : [from / 1000]),
+      offset, offset + scorePageSize + 1, userId],
+  );
+  const rows = data.map(({ userId: rowUserId, displayName, avatarUrl, rank, score, durationSec }) =>
+    ({ userId: rowUserId, displayName, avatarUrl, rank: Number(rank), score, durationSec, mine: rowUserId === userId }));
+  const entries = rows.filter((row) => row.rank > offset && row.rank <= offset + scorePageSize);
+  return {
+    entries,
+    me: rows.find((row) => row.mine) ?? null,
+    nextPage: rows.some((row) => row.rank === offset + scorePageSize + 1) ? page + 1 : null,
+    asOf,
+  };
+}
+
+export async function scoreHistory(pool: Pool, userId: string, game: ScoreGame | null, page: number) {
+  const offset = (page - 1) * scorePageSize;
+  const [rows] = await pool.query<HistoryRow[]>(
+    `SELECT CAST(s.session_id AS CHAR) AS sessionId, g.code AS game, s.difficulty,
+            s.score, s.duration_sec AS durationSec, s.mistakes,
+            COALESCE(r.outcome, 'solved') AS outcome, UNIX_TIMESTAMP(gs.finished_at) AS finishedSeconds,
+            CASE g.code WHEN 'puzzle' THEN r.move_no
+                        WHEN 'caro' THEN 2 * r.move_no - IF(r.computer_cell_index IS NULL, 1, 0)
+                        ELSE NULL END AS moveCount
+     FROM scores AS s JOIN game_sessions AS gs ON gs.id = s.session_id
+     JOIN games AS g ON g.id = s.game_id
+     LEFT JOIN ranked_game_progress AS r ON r.session_id = s.session_id
+     WHERE s.user_id = CAST(? AS UNSIGNED) AND g.code IN ('sudoku','puzzle','caro')
+       AND gs.status = 'completed' ${game === null ? '' : 'AND g.code = ?'}
+     ORDER BY gs.finished_at DESC, s.session_id DESC
+     LIMIT ${scorePageSize + 1} OFFSET ?`,
+    [userId, ...(game === null ? [] : [game]), offset],
+  );
+  interface Stats extends RowDataPacket {
+    game: ScoreGame;
+    played: number | string;
+    bestScore: number | null;
+    wins: number | string;
+  }
+  const [stats] = await pool.execute<Stats[]>(
+    `SELECT g.code AS game, COUNT(s.session_id) AS played, MAX(s.score) AS bestScore,
+            COALESCE(SUM(r.outcome = 'win'), 0) AS wins
+     FROM games AS g LEFT JOIN scores AS s ON s.game_id = g.id AND s.user_id = CAST(? AS UNSIGNED)
+     LEFT JOIN ranked_game_progress AS r ON r.session_id = s.session_id
+     WHERE g.code IN ('sudoku','puzzle','caro')
+     GROUP BY g.id, g.code ORDER BY g.id`,
+    [userId],
+  );
+  return {
+    entries: rows.slice(0, scorePageSize).map((row) => {
+      const { finishedSeconds, moveCount, ...entry } = row;
+      return { ...entry, moveCount: moveCount === null ? null : Number(moveCount),
+        finishedAt: new Date(Number(finishedSeconds) * 1000).toISOString() };
+    }),
+    stats: stats.map(({ game, played, bestScore, wins }) =>
+      ({ game, played: Number(played), bestScore, wins: Number(wins) })),
+    nextPage: rows.length > scorePageSize ? page + 1 : null,
+  };
+}

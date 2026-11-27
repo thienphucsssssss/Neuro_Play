@@ -22,7 +22,11 @@ void main() {
       create: (_) =>
           AuthController(api: api, tokenStore: const SecureTokenStore())
             ..restore(),
-      child: GameApp(checkApi: api.checkHealth, sudokuApi: api),
+      child: GameApp(
+        checkApi: api.checkHealth,
+        sudokuApi: api,
+        competitionApi: api,
+      ),
     ),
   );
 }
