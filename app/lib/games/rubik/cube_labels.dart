@@ -2,6 +2,13 @@ import 'package:material_ui/material_ui.dart';
 
 import 'cube.dart';
 
+String cubeMoveDescription(CubeMove move) =>
+    'Xoay mặt ${move.face.label.toLowerCase()} ${switch (move.turns) {
+      2 => '180°',
+      3 => 'ngược chiều kim đồng hồ',
+      _ => 'theo chiều kim đồng hồ',
+    }} khi nhìn thẳng vào mặt đó.';
+
 extension CubeFaceLabels on CubeFace {
   String get colorLabel => switch (this) {
     CubeFace.u => 'Trắng',

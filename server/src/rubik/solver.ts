@@ -12,8 +12,12 @@ interface Job {
 
 const unavailable = () => new CubeSolveError('SOLVER_UNAVAILABLE', 'Bộ giải chưa sẵn sàng. Hãy thử lại.');
 
-export function createRubikSolver() {
-  const workerFile = import.meta.url.endsWith('.ts') ? './worker.ts' : './worker.js';
+const workerFile = new URL(import.meta.url.endsWith('.ts') ? './worker.ts' : './worker.js', import.meta.url);
+
+export function createRubikSolver({
+  createWorker = () => new Worker(workerFile, { execArgv: [] }),
+  timeoutMs = 10_000,
+}: { createWorker?: () => Worker; timeoutMs?: number } = {}) {
   const waiting: Job[] = [];
   let worker: Worker | undefined;
   let active: Job | undefined;
@@ -44,7 +48,7 @@ export function createRubikSolver() {
   }
 
   function start() {
-    const current = new Worker(new URL(workerFile, import.meta.url), { execArgv: [] });
+    const current = createWorker();
     worker = current;
     const startupTimer = setTimeout(() => {
       disconnect(current);
@@ -98,7 +102,7 @@ export function createRubikSolver() {
           waiting.splice(waiting.indexOf(job), 1);
         }
         fail(job, error);
-      }, 10_000);
+      }, timeoutMs);
       const job: Job = { id: ++nextId, facelets, timer, resolve, reject };
       waiting.push(job);
       dispatch();

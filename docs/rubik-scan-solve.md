@@ -2,6 +2,13 @@
 
 Trong **Trang chủ → Suy luận logic → Khối lập phương 3D**, chọn **Quét bằng camera** hoặc **Nhập màu bằng tay**. Rà soát các ô đã đánh dấu, sửa số ô theo màu rồi bấm **Giải**. Dùng **Lùi**, **Tự chạy**, **Tạm dừng** và **Tiếp** để thực hiện từng bước trên khối thật. Hướng xoay luôn được đọc khi nhìn thẳng vào mặt được nêu.
 
+## Luyện tập 3×3
+
+- Chọn **Luyện tập 3×3** để mở một thế tạo từ 20 nước xáo trộn hợp lệ. Kéo quanh tâm mặt để xoay lớp đang nhìn, kéo nền để đổi góc nhìn. Chọn `U R F D L B` và dùng **Xoay thuận**, **Xoay ngược** hoặc **Xoay 180°** để điều khiển một mặt bất kỳ.
+- **Hoàn tác** lùi một nước. **Về thế ban đầu** quay lại đề đang luyện. **Xáo trộn mới** tạo lại đề và số nước về 0. **Tải lại khối 3D** đồng bộ với thế và số nước Flutter đã xác nhận.
+- **Gợi ý nước tiếp theo** gửi thế hiện tại đến API. **Áp dụng nước này** xoay đúng một nước. Nếu đi theo gợi ý, app dùng phần lời giải đã tải để hiện nước tiếp theo, kể cả khi mất mạng. Khi đổi thế theo cách khác, app lấy gợi ý mới cho thế đó.
+- **Xem lời giải** phát từ thế đang luyện. Khi quay lại, bạn tiếp tục tại cùng thế và số nước. Nếu kết nối lỗi khi xin gợi ý, có thể xoay khối cục bộ hoặc bấm **Thử lại gợi ý**.
+
 ## Kiến trúc
 
 ```text
@@ -117,3 +124,10 @@ Năm ảnh đầu tiên từ camera sau của Android Emulator API 36, chạy b�
 Camera giả lập đã chụp đủ sáu mặt và chụp lại mặt đầu, dùng cảnh ảo để xác nhận luồng camera và việc lưu 54 mẫu trong bộ nhớ. Với bước xem lại từng mặt, giả lập đã xác nhận việc bỏ ảnh giữ nguyên tiến độ, chụp lặp hiện cảnh báo màu tâm và xác nhận đủ sáu mặt mở màn sửa màu. Kiểm thử độ chính xác bằng khối thật dưới các điều kiện trong checklist vẫn cần thực hiện trên điện thoại.
 
 Trên cùng giả lập, nhập tay một khối xáo trộn, gửi 54 ô đến API đã xác thực và nhận lời giải 20 nước. **Tiếp** chuyển từ bước 0 sang 1 và **Lùi** phục hồi bước 0. Sau khi tạm dừng ở bước 4, bật chế độ máy bay và tiếp tục phát. Màn 3D tới bước 20/20, trả đúng chuỗi 54 ô đã giải ở trên. Cả năm lời giải từ phép đo máy chủ cũng được áp dụng lại và kiểm tra bằng mô hình Dart.
+
+## Nghiệm thu Tuần 8
+
+- Trên Android Emulator API 36, từ Trang chủ đã mở Luyện tập 3×3, kéo xoay mặt trước và dùng nút xoay 180° mặt khuất. Hoàn tác, về thế ban đầu, xáo trộn mới, xoay góc nhìn và tải lại WebView đều cho đúng thế khối và số nước.
+- Ngắt mạng trước khi xin gợi ý làm app hiện nút thử lại. Sau khi kết nối và nhận lời giải, đã áp dụng đúng một nước trong chế độ máy bay. Màn luyện tập hiện nước kế tiếp từ chuỗi đã lưu. Trình phát đã nghiệm thu Tiếp, Lùi, Tạm dừng ở 0,50× và Tự chạy đến 19/19 ở 1,50×. WebView trả đủ chuỗi 54 ô đã giải. Quay lại vẫn ở nước thứ hai với gợi ý đã lưu.
+- Xoay màn hình và chuyển app xuống nền rồi mở lại giữ đúng thế khối, số nước và gợi ý. Đã áp dụng thêm một nước với chế độ giảm chuyển động của Android và kiểm tra TalkBack đưa tiêu điểm vào bộ đếm nước.
+- `dart analyze`, 71 test Flutter, build TypeScript, 23 test Node.js và 19 test tích hợp JWT/MySQL đều đạt. Test bộ giải xác nhận job đang xử lý bị treo trả `504`, worker đó dừng, và worker thay thế trả lời giải hợp lệ cho lần gọi tiếp theo.

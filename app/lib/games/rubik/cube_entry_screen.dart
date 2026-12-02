@@ -6,17 +6,15 @@ import '../game_widgets.dart';
 import 'color_scan.dart';
 import 'cube.dart';
 import 'cube_labels.dart';
+import 'cube_practice_screen.dart';
+import 'cube_solution_screen.dart';
+import 'cube_solve_api.dart';
 import 'scan_screen.dart';
-
-typedef ShowCubeSolution = Future<void> Function(
-  BuildContext context,
-  CubeState cube,
-);
 
 class CubeEntryScreen extends StatelessWidget {
   const CubeEntryScreen({required this.solve, super.key});
 
-  final ShowCubeSolution solve;
+  final RequestCubeSolution solve;
 
   void _review(BuildContext context, {List<List<Rgb>>? photos}) {
     Navigator.of(context).push(
@@ -34,7 +32,15 @@ class CubeEntryScreen extends StatelessWidget {
       const Text(
         'Quét đủ sáu mặt hoặc nhập màu bằng tay để xem từng bước giải trong không gian 3D.',
       ),
-      FilledButton.icon(
+      FilledButton(
+        onPressed: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => CubePracticeScreen(solve: solve),
+          ),
+        ),
+        child: const Text('Luyện tập 3×3'),
+      ),
+      OutlinedButton.icon(
         onPressed: () async {
           final photos = await Navigator.of(context).push(
             MaterialPageRoute<List<List<Rgb>>>(
@@ -59,7 +65,7 @@ class CubeEntryScreen extends StatelessWidget {
 class CubeReviewScreen extends StatefulWidget {
   const CubeReviewScreen({required this.solve, this.photos, super.key});
 
-  final ShowCubeSolution solve;
+  final RequestCubeSolution solve;
   final List<List<Rgb>>? photos;
 
   @override
@@ -152,7 +158,13 @@ class _CubeReviewScreenState extends State<CubeReviewScreen> {
     });
     try {
       final cube = CubeState.parse(stickers.map((face) => face!.letter).join());
-      await widget.solve(context, cube);
+      final moves = await widget.solve(cube);
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => CubeSolutionScreen(start: cube, moves: moves),
+        ),
+      );
     } on Exception catch (error) {
       if (mounted) setState(() => _error = authErrorMessage(error));
     } finally {

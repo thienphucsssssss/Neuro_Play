@@ -2,7 +2,7 @@
 
 ## `POST /api/games/rubik/solve`
 
-Gửi `Authorization: Bearer <accessToken>` và `Content-Type: application/json`. Máy chủ nhận đúng một trường `facelets` và dùng luồng phiên đăng nhập hiện có. Máy chủ nhận ký hiệu màu của 54 ô, mỗi mặt đọc từ trái sang phải và từ trên xuống dưới, theo thứ tự `U R F D L B`. Mỗi ký hiệu xuất hiện đúng chín lần và tâm mỗi mặt khớp với ký hiệu mặt.
+Gửi `Authorization: Bearer <accessToken>` và `Content-Type: application/json`. Máy chủ nhận đúng một trường `facelets` và dùng luồng phiên đăng nhập hiện có. Máy chủ nhận ký hiệu màu của 54 ô, mỗi mặt đọc từ trái sang phải và từ trên xuống dưới, theo thứ tự `U R F D L B`. Mỗi ký hiệu xuất hiện đúng chín lần và tâm mỗi mặt khớp với ký hiệu mặt. Flutter dùng cùng hợp đồng này để giải khối đã nhập màu hoặc xin gợi ý cho thế khối đang luyện tập.
 
 ```json
 {"facelets":"UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB"}

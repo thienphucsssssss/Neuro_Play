@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { after, before, test } from 'node:test';
+import { Worker } from 'node:worker_threads';
 import { applyMoves, cubeFromFaces, facesFromCube, isSolved, parseFaceletString } from '@turnwise/cube-solver';
 import express from 'express';
 import { createRubikRouter } from '../src/rubik/router.ts';
@@ -107,4 +109,37 @@ test('exposes a clear retryable timeout response', async (context) => {
   const response = await request(path, { body: { facelets: solved }, accessToken: 'test-5' });
   assert.equal(response.status, 504);
   assert.equal((await response.json()).code, 'SOLVER_TIMEOUT');
+});
+
+test('terminates a stalled active worker and solves on its replacement', async (context) => {
+  let workers = 0;
+  let active = false;
+  const stalled = new Worker(`
+    const { parentPort } = require('node:worker_threads');
+    parentPort.postMessage({ kind: 'ready' });
+    parentPort.on('message', () => parentPort.postMessage({ kind: 'stalled' }));
+  `, { eval: true, execArgv: [] });
+  stalled.on('message', (message) => { if (message.kind === 'stalled') active = true; });
+  const terminated = once(stalled, 'exit');
+  const restarting = createRubikSolver({ timeoutMs: 3500, createWorker: () => {
+    workers++;
+    return workers === 1 ? stalled : new Worker(new URL('../src/rubik/worker.ts', import.meta.url), { execArgv: [] });
+  } });
+  context.after(() => restarting.close());
+  const app = express();
+  app.use('/api/games/rubik', createRubikRouter(authenticate, restarting.solve));
+  const { server, request } = await serve(app);
+  context.after(() => close(server));
+  const solve = () => request(path, { body: { facelets: reference }, accessToken: 'test-7' });
+  const failure = await solve();
+  assert.equal(failure.status, 504);
+  assert.equal((await failure.json()).code, 'SOLVER_TIMEOUT');
+  assert.equal(active, true);
+  await terminated;
+  const retry = await solve();
+  assert.equal(retry.status, 200);
+  const { moves } = await retry.json();
+  const original = cubeFromFaces(parseFaceletString(reference));
+  assert.equal(isSolved(applyMoves(original, moves.map((move) => move.replace("'", '_PRIME')))), true);
+  assert.equal(workers, 2);
 });
