@@ -113,7 +113,9 @@ class _ProfilePaneState extends State<ProfilePane> {
             tileColor: NeuroTheme.card,
             leading: ScoreAvatar(name: user.displayName, url: user.avatarUrl),
             title: Text(user.displayName),
-            subtitle: Text('@${user.username}\n${user.email}'),
+            subtitle: Text(
+              '@${user.username}\n${user.email}\nELO thách đấu ${user.elo}',
+            ),
           ),
           if (auth.message case final message?)
             Semantics(liveRegion: true, child: Text(message)),

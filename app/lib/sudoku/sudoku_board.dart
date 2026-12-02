@@ -38,6 +38,27 @@ final class SudokuBoard {
   }
 
   List<int> snapshot() => List.unmodifiable(_values);
+
+  void restoreValues(List<int> values, Set<int> wrong) {
+    if (values.length != 81 ||
+        Iterable<int>.generate(81).any(
+          (index) =>
+              values[index] < 0 ||
+              values[index] > 9 ||
+              (isGiven(index) && values[index] != _givens[index]),
+        )) {
+      throw ArgumentError('The restored board must keep the original givens.');
+    }
+    for (var index = 0; index < values.length; index++) {
+      if (_values[index] != values[index]) _notes[index] = 0;
+      _values[index] = values[index];
+    }
+    _wrong
+      ..clear()
+      ..addAll(wrong);
+    _updateConflicts();
+  }
+
   Set<int> get conflicts => _conflicts;
   bool get hasProgress => Iterable<int>.generate(81)
       .any((index) => _values[index] != _givens[index] || _notes[index] != 0);

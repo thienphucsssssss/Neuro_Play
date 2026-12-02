@@ -146,6 +146,7 @@ test('register normalizes identity, returns the profile and rejects both duplica
     email: account.email,
     displayName: 'Người Chơi',
     avatarUrl: null,
+    elo: 1000,
   });
 
   for (const duplicate of [credentials({ username: account.username }), credentials({ email: account.email })]) {

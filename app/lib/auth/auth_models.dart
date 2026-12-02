@@ -5,6 +5,7 @@ final class AuthUser {
     required this.email,
     required this.displayName,
     required this.avatarUrl,
+    this.elo = 1000,
   });
 
   factory AuthUser.fromJson(Map<String, dynamic> json) => switch (json) {
@@ -21,6 +22,7 @@ final class AuthUser {
         email: email,
         displayName: displayName,
         avatarUrl: avatarUrl,
+        elo: json['elo'] as int? ?? 1000,
       ),
     _ => throw const FormatException('Invalid user profile'),
   };
@@ -30,6 +32,7 @@ final class AuthUser {
   final String email;
   final String displayName;
   final String? avatarUrl;
+  final int elo;
 }
 
 final class AuthTokens {

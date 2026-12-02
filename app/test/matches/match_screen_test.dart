@@ -1,0 +1,212 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:game_tri_tue/auth/auth_controller.dart';
+import 'package:game_tri_tue/auth/auth_models.dart';
+import 'package:game_tri_tue/matches/match_api.dart';
+import 'package:game_tri_tue/matches/match_controller.dart';
+import 'package:game_tri_tue/matches/match_screen.dart';
+import 'package:game_tri_tue/sudoku/sudoku_grid.dart';
+import 'package:game_tri_tue/sudoku/sudoku_puzzle.dart';
+import 'package:material_ui/material_ui.dart';
+
+void main() {
+  testWidgets(
+    'accepts an invitation and keeps the result after the match ends',
+    (tester) async {
+      final api = _Fixture();
+      final auth = AuthController(api: api, tokenStore: api);
+      await auth.login('guest', 'test password');
+      final controller = MatchController(api, auth);
+      await controller.connect();
+      await tester.pumpWidget(
+        MaterialApp(home: MatchScreen(controller: controller)),
+      );
+      expect(find.text('@host'), findsOneWidget);
+
+      await tester.tap(find.text('Chấp nhận'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sẵn sàng'), findsOneWidget);
+      await tester.tap(find.text('Sẵn sàng'));
+      await tester.pumpAndSettle();
+      expect(find.text('Bạn đã sẵn sàng'), findsOneWidget);
+
+      api.socket.push(_snapshot('ended', 4, outcome: 'win'));
+      await tester.pumpAndSettle();
+      expect(find.text('Bạn thắng'), findsOneWidget);
+      expect(find.text('ELO 1000 → 1016 (+16)'), findsOneWidget);
+
+      // A late render update must not overwrite the committed result.
+      api.socket.push(_snapshot('waiting', 3, ready: true));
+      await tester.pump();
+      expect(find.text('Bạn thắng'), findsOneWidget);
+      await tester.tap(find.text('Về sảnh thách đấu'));
+      await tester.pumpAndSettle();
+      expect(find.text('Mời bạn chơi'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+      auth.dispose();
+    },
+  );
+
+  testWidgets('clears pencil marks on a blank cell without sending a move', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(420, 920));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _Fixture(initial: _snapshot('playing', 5));
+    final auth = AuthController(api: api, tokenStore: api);
+    await auth.login('guest', 'test password');
+    final controller = MatchController(api, auth);
+    await controller.connect();
+    await tester.pumpWidget(
+      MaterialApp(home: MatchScreen(controller: controller)),
+    );
+    await tester.tap(find.byKey(const ValueKey('sudoku-cell-0')));
+    await tester.tap(find.text('Ghi chú'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('sudoku-digit-1')));
+    await tester.pump();
+    final board = tester.widget<SudokuGrid>(find.byType(SudokuGrid)).board;
+    expect(board.notesAt(0), 1 << 1);
+    await tester.tap(find.byTooltip('Xóa số'));
+    await tester.pump();
+    expect(board.notesAt(0), 0);
+    expect(controller.match('fixture')?.moveNo, 0);
+    expect(api.socket.requests, ['join']);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    auth.dispose();
+  });
+}
+
+MatchSnapshot _snapshot(
+  String status,
+  int revision, {
+  bool ready = false,
+  String? outcome,
+}) {
+  Map<String, dynamic> player(String username, bool isReady) => {
+    'username': username,
+    'displayName': username,
+    'ready': isReady,
+    'correctCells': 0,
+    'durationSec': null,
+    'mistakes': 0,
+    'score': null,
+  };
+  final serverNow = DateTime.now().millisecondsSinceEpoch;
+  return MatchSnapshot.fromJson({
+    'id': 'fixture',
+    'difficulty': 'easy',
+    'status': status,
+    'revision': revision,
+    'serverNow': serverNow,
+    'role': 'guest',
+    'wrongCells': <int>[],
+    'moveNo': 0,
+    'me': player('guest', ready),
+    'opponent': player('host', false),
+    if (status == 'playing') ...{
+      'startsAt': serverNow,
+      'puzzle': '0' * 81,
+      'board': '0' * 81,
+    },
+    if (outcome != null)
+      'result': {'outcome': outcome, 'eloBefore': 1000, 'eloAfter': 1016},
+  });
+}
+
+class _Fixture implements MatchApi, AuthApi, RefreshTokenStore {
+  _Fixture({this.initial});
+
+  final MatchSnapshot? initial;
+  final socket = _Channel();
+  static const tokens = AuthTokens(
+    accessToken: 'access',
+    refreshToken: 'refresh',
+  );
+
+  @override
+  Future<List<MatchSnapshot>> matches(String token) async => [
+    initial ?? _snapshot('invited', 1),
+  ];
+
+  @override
+  Future<MatchSocket> openMatches(String token) async => socket;
+
+  @override
+  Future<MatchSnapshot> decide(
+    String token,
+    String id,
+    MatchDecision decision,
+  ) async {
+    expect(decision, MatchDecision.accept);
+    return _snapshot('waiting', 2);
+  }
+
+  @override
+  Future<MatchSnapshot> invite(
+    String token,
+    String username,
+    SudokuDifficulty difficulty,
+    String requestId,
+  ) => throw UnimplementedError();
+
+  @override
+  Future<AuthTokens> login(String identifier, String password) async => tokens;
+
+  @override
+  Future<AuthTokens> refresh(String refreshToken) async => tokens;
+
+  @override
+  Future<AuthUser> me(String accessToken) async => const AuthUser(
+    id: '2',
+    username: 'guest',
+    email: 'guest@example.test',
+    displayName: 'guest',
+    avatarUrl: null,
+  );
+
+  @override
+  Future<void> logout(String refreshToken) async {}
+  @override
+  Future<void> register(Registration registration) async {}
+  @override
+  Future<void> clear() async {}
+  @override
+  Future<String?> read() async => null;
+  @override
+  Future<void> write(String token) async {}
+}
+
+class _Channel implements MatchSocket {
+  final _updates = StreamController<MatchSnapshot>.broadcast();
+  final requests = <String>[];
+  bool _closed = false;
+
+  @override
+  bool get connected => !_closed;
+  @override
+  Stream<MatchSnapshot> get updates => _updates.stream;
+  void push(MatchSnapshot match) => _updates.add(match);
+
+  @override
+  Future<MatchSnapshot> request(
+    String event,
+    Map<String, Object> payload,
+  ) async {
+    requests.add(event);
+    return event == 'ready'
+        ? _snapshot('waiting', 3, ready: true)
+        : _snapshot('waiting', 2);
+  }
+
+  @override
+  void close() {
+    _closed = true;
+    unawaited(_updates.close());
+  }
+}

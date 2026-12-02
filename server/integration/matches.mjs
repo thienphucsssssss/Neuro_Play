@@ -1,0 +1,382 @@
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { after, before, test } from 'node:test';
+import { createPool } from 'mysql2/promise';
+import { Server as SocketServer } from 'socket.io';
+import { io } from 'socket.io-client';
+import { createApp } from '../src/app.ts';
+import { createTokens } from '../src/auth/tokens.ts';
+import { attachMatches } from '../src/matches/realtime.ts';
+import { MatchStore } from '../src/matches/store.ts';
+import { generateSudoku } from '../src/sudoku/generator.ts';
+import { serve } from '../test-support/http.mjs';
+
+const env = process.env;
+assert.match(env.AUTH_TEST_DB_NAME ?? '', /^[A-Za-z0-9_]+_test$/);
+assert.notEqual(env.AUTH_TEST_DB_NAME.toLowerCase(), env.DB_NAME?.toLowerCase());
+assert.ok(env.AUTH_TEST_DB_USER && env.AUTH_TEST_DB_PASSWORD);
+const pool = createPool({
+  host: env.AUTH_TEST_DB_HOST ?? '127.0.0.1',
+  port: Number(env.AUTH_TEST_DB_PORT ?? 3307),
+  database: env.AUTH_TEST_DB_NAME,
+  user: env.AUTH_TEST_DB_USER,
+  password: env.AUTH_TEST_DB_PASSWORD,
+  timezone: 'Z',
+  supportBigNumbers: true,
+  bigNumberStrings: true,
+});
+const jwtSecrets = { access: randomBytes(32), refresh: randomBytes(32) };
+const prefix = `m${randomBytes(5).toString('hex')}`;
+let fixture = 0;
+const cleanupMatches = new Set();
+
+before(async () => {
+  await pool.query('SELECT elo FROM users LIMIT 0');
+  await pool.query('SELECT id FROM matches LIMIT 0');
+});
+
+after(async () => {
+  try {
+    for (const id of cleanupMatches) await pool.execute('DELETE FROM matches WHERE id = ?', [id]);
+    await pool.execute('DELETE FROM users WHERE username LIKE ?', [`${prefix}%`]);
+  } finally {
+    await pool.end();
+  }
+});
+
+async function setup(context, { accessTtl } = {}) {
+  let now = Date.now();
+  const store = new MatchStore(pool, () => now);
+  const app = createApp({ pool, jwtSecrets, matches: store, accessTokenTtlSeconds: accessTtl });
+  const { request, server } = await serve(app);
+  const ioServer = new SocketServer(server);
+  const detach = attachMatches(ioServer, pool, createTokens(jwtSecrets, accessTtl), store);
+  const clients = [];
+  context.after(async () => {
+    for (const client of clients) client.disconnect();
+    detach();
+    await ioServer.close();
+  });
+
+  async function json(path, { expected = 200, ...options } = {}) {
+    const response = await request(path, options);
+    const body = response.status === 204 ? null : await response.json();
+    assert.equal(response.status, expected, JSON.stringify(body));
+    return body;
+  }
+
+  async function account() {
+    const username = `${prefix}_${++fixture}`;
+    const password = 'integration test password';
+    const { user } = await json('/api/auth/register', {
+      body: { username, email: `${username}@example.test`, password }, expected: 201,
+    });
+    const { accessToken, refreshToken } = await json('/api/auth/login', {
+      body: { identifier: username, password },
+    });
+    return { ...user, accessToken, refreshToken };
+  }
+
+  function client(user) {
+    const socket = io(`http://127.0.0.1:${server.address().port}/matches`, {
+      transports: ['websocket'], auth: { token: user.accessToken },
+      reconnection: false, forceNew: true, autoConnect: false,
+    });
+    clients.push(socket);
+    return socket;
+  }
+
+  async function connect(user) {
+    const socket = client(user);
+    await new Promise((resolve, reject) => {
+      socket.once('connect', resolve).once('connect_error', reject);
+      socket.connect();
+    });
+    return socket;
+  }
+
+  async function invite(host, guest, requestId = randomUUID()) {
+    const match = await json('/api/matches', {
+      body: { username: guest.username, difficulty: 'easy', requestId },
+      accessToken: host.accessToken, expected: 201,
+    });
+    cleanupMatches.add(match.id);
+    return match;
+  }
+
+  async function accept(guest, match, expected = 200) {
+    return json(`/api/matches/${match.id}/accept`, { accessToken: guest.accessToken, body: {}, expected });
+  }
+
+  async function snapshot(user, match, expected = 200) {
+    return json(`/api/matches/${match.id}`, { accessToken: user.accessToken, expected });
+  }
+
+  async function advance(ms) {
+    now += ms;
+    await store.sweep();
+  }
+
+  return { json, account, client, connect, invite, accept, snapshot, advance, store };
+}
+
+async function event(socket, name, id) {
+  const signal = AbortSignal.timeout(5_000);
+  return new Promise((resolve, reject) => {
+    const listener = (match) => {
+      if (id && match.id !== id) return;
+      signal.removeEventListener('abort', expired);
+      socket.off(name, listener);
+      resolve(match);
+    };
+    const expired = () => {
+      socket.off(name, listener);
+      reject(new Error(`Timed out waiting for ${name}`));
+    };
+    signal.addEventListener('abort', expired, { once: true });
+    socket.on(name, listener);
+  });
+}
+
+async function send(socket, name, id, extra, errorStatus) {
+  const reply = await socket.timeout(5_000).emitWithAck(`match:${name}`, { matchId: id, ...extra });
+  if (errorStatus) assert.equal(reply.status, errorStatus, JSON.stringify(reply));
+  else assert.ok(reply.match, JSON.stringify(reply));
+  return reply.match;
+}
+
+async function start(api, host, guest) {
+  const a = await api.connect(host);
+  const b = await api.connect(guest);
+  const announced = event(b, 'match:invite');
+  const match = await api.invite(host, guest);
+  assert.equal((await announced).id, match.id);
+  await api.accept(guest, match);
+  await send(a, 'join', match.id);
+  await send(b, 'join', match.id);
+  await send(a, 'ready', match.id);
+  const countdown = await send(b, 'ready', match.id);
+  assert.equal(countdown.status, 'countdown');
+  assert.equal(countdown.puzzle, null);
+  const begin = [event(a, 'match:start', match.id), event(b, 'match:start', match.id)];
+  await api.advance(3_000);
+  const [left, right] = await Promise.all(begin);
+  assert.equal(left.startsAt, right.startsAt);
+  assert.equal(left.puzzle, right.puzzle);
+  assert.match(left.puzzle, /^[0-9]{81}$/);
+  assert.equal(Object.hasOwn(left, 'seed'), false);
+  assert.equal(Object.hasOwn(left.opponent, 'board'), false);
+  const [[{ seed }]] = await pool.execute('SELECT seed FROM matches WHERE id = ?', [match.id]);
+  const { solution } = generateSudoku(seed, 'easy');
+  const blanks = [...left.puzzle].flatMap((value, cell) => value === '0' ? [cell] : []);
+  return { a, b, match, solution, blanks };
+}
+
+async function solve(socket, round, startIndex = 0) {
+  for (const [index, cellIndex] of round.blanks.entries()) {
+    await send(socket, 'move', round.match.id, {
+      cellIndex, value: round.solution[cellIndex], moveNo: index + 1 + startIndex,
+    });
+  }
+}
+
+test('two authenticated players receive one puzzle and concurrent finish retries settle Elo once', async (context) => {
+  const api = await setup(context);
+  const host = await api.account();
+  const guest = await api.account();
+  const outsider = await api.account();
+  const round = await start(api, host, guest);
+  const { a, b, match, blanks, solution } = round;
+  await api.snapshot(outsider, match, 404);
+  const c = await api.connect(outsider);
+  await send(c, 'join', match.id, {}, 404);
+  const move = { cellIndex: blanks[0], value: solution[blanks[0]], moveNo: 2 };
+  await send(a, 'move', match.id, move, 409);
+  const first = { ...move, moveNo: 1, value: solution[blanks[0]] % 9 + 1 };
+  assert.equal((await send(b, 'move', match.id, first)).me.mistakes, 1);
+  assert.equal((await send(b, 'move', match.id, first)).me.mistakes, 1);
+  await send(b, 'move', match.id, { ...first, value: 0 }, 409);
+  await solve(a, round);
+  const final = [event(a, 'match:result', match.id), event(b, 'match:result', match.id)];
+  await api.advance(1_000);
+  await solve(b, round, 1);
+  await Promise.all([send(a, 'finish', match.id), send(b, 'finish', match.id), api.store.sweep()]);
+  const [win, loss] = await Promise.all(final);
+  assert.deepEqual(win.result, { outcome: 'win', eloBefore: 1000, eloAfter: 1016 });
+  assert.deepEqual(loss.result, { outcome: 'loss', eloBefore: 1000, eloAfter: 984 });
+  const reopened = await api.connect(guest);
+  assert.deepEqual((await send(reopened, 'finish', match.id)).result, loss.result);
+  assert.equal(loss.me.mistakes, 1);
+  const [results] = await pool.execute(
+    'SELECT outcome, score, duration_sec, mistakes, elo_after FROM match_results WHERE match_id = ? ORDER BY elo_after DESC',
+    [match.id],
+  );
+  assert.deepEqual(results, [
+    { outcome: 'win', score: 1000, duration_sec: 0, mistakes: 0, elo_after: 1016 },
+    { outcome: 'loss', score: 948, duration_sec: 1, mistakes: 1, elo_after: 984 },
+  ]);
+  const { user } = await api.json('/api/auth/me', { accessToken: host.accessToken });
+  assert.equal(user.elo, 1016);
+});
+
+test('reconnect restores a private board, accepts exact receipts and settles a missed lease', async (context) => {
+  const api = await setup(context);
+  const host = await api.account();
+  const guest = await api.account();
+  const { a, b, match, solution, blanks } = await start(api, host, guest);
+  const move = { moveNo: 1, cellIndex: blanks[0], value: solution[blanks[0]] };
+  await send(b, 'move', match.id, move);
+  const otherDevice = await api.connect(guest);
+  await send(otherDevice, 'join', match.id);
+  b.disconnect();
+  await api.advance(20_000);
+  assert.equal((await send(otherDevice, 'heartbeat', match.id)).moveNo, 1);
+  otherDevice.disconnect();
+  await api.advance(20_000);
+  const restored = await api.connect(guest);
+  const state = await send(restored, 'join', match.id);
+  assert.equal(state.board[move.cellIndex], String(move.value));
+  assert.equal(state.me.correctCells, 1);
+  assert.equal(state.opponent.correctCells, 0);
+  await send(restored, 'move', match.id, move);
+  await send(a, 'heartbeat', match.id);
+  restored.disconnect();
+  await api.advance(40_000);
+  await send(a, 'heartbeat', match.id);
+  await api.advance(5_001);
+  assert.equal((await api.snapshot(host, match)).reason, 'disconnected');
+  assert.equal((await api.snapshot(host, match)).result.eloAfter, 1016);
+});
+
+test('both absent cancels with no rating and concurrent accepts reserve a single active match', async (context) => {
+  const api = await setup(context);
+  const [a, b, c] = [await api.account(), await api.account(), await api.account()];
+  const requestId = randomUUID();
+  const invitation = await api.invite(a, b, requestId);
+  assert.equal((await api.invite(a, b, requestId)).id, invitation.id);
+  const other = await api.invite(c, b);
+  const accepted = await Promise.all([invitation, other].map((entry) =>
+    api.accept(b, entry).then(() => 200, (error) => {
+      if (error instanceof assert.AssertionError && error.actual === 409) return 409;
+      throw error;
+    })));
+  assert.deepEqual(accepted.sort(), [200, 409]);
+  await api.advance(60_001);
+  assert.equal((await api.json('/api/matches', { accessToken: b.accessToken })).matches
+    .find((entry) => entry.reason === 'ready_expired').result.eloAfter, 1000);
+  const round = await start(api, a, b);
+  round.a.disconnect();
+  round.b.disconnect();
+  await delay(50);
+  await api.advance(45_001);
+  const result = await api.snapshot(a, round.match);
+  assert.equal(result.reason, 'no_contest');
+  assert.deepEqual(result.result, { outcome: 'cancelled', eloBefore: 1000, eloAfter: 1000 });
+});
+
+test('finished player stays eligible after disconnect and equal rounds draw', async (context) => {
+  const api = await setup(context);
+  const host = await api.account();
+  const guest = await api.account();
+  const draw = await start(api, host, guest);
+  await Promise.all([solve(draw.a, draw), solve(draw.b, draw)]);
+  assert.equal((await api.snapshot(host, draw.match)).result.outcome, 'draw');
+  const next = await start(api, host, guest);
+  await solve(next.a, next);
+  next.a.disconnect();
+  await api.advance(45_001);
+  assert.equal((await api.snapshot(host, next.match)).result.outcome, 'win');
+  assert.equal((await api.snapshot(guest, next.match)).result.outcome, 'loss');
+});
+
+test('the shared deadline keeps an accepted finish and freezes both results', async (context) => {
+  const api = await setup(context);
+  const host = await api.account();
+  const guest = await api.account();
+  const round = await start(api, host, guest);
+  await solve(round.a, round);
+  round.a.disconnect();
+  for (let interval = 0; interval < 29; interval++) {
+    await api.advance(40_000);
+    await send(round.b, 'heartbeat', round.match.id);
+  }
+  await api.advance(40_000);
+  const result = await api.snapshot(host, round.match);
+  assert.equal(result.reason, 'deadline');
+  assert.equal(result.result.outcome, 'win');
+  assert.equal(result.me.durationSec, 0);
+  assert.equal(result.opponent.durationSec, null);
+});
+
+test('expired invites, interrupted countdowns and declared forfeits use the right terminal state', async (context) => {
+  const api = await setup(context);
+  const host = await api.account();
+  const guest = await api.account();
+  const stale = await api.invite(host, guest);
+  await api.advance(120_001);
+  await api.accept(guest, stale, 409);
+  assert.equal((await api.snapshot(host, stale)).reason, 'invite_expired');
+  const invitation = await api.invite(host, guest);
+  const declined = await api.json(`/api/matches/${invitation.id}/decline`, { accessToken: guest.accessToken, body: {} });
+  assert.equal(declined.reason, 'declined');
+
+  const match = await api.invite(host, guest);
+  await api.accept(guest, match);
+  const a = await api.connect(host);
+  const b = await api.connect(guest);
+  await send(a, 'join', match.id);
+  await send(b, 'join', match.id);
+  await send(a, 'ready', match.id);
+  const countdown = await send(b, 'ready', match.id);
+  const reset = new Promise((resolve) => {
+    const listener = (update) => {
+      if (update.id === match.id && update.status === 'waiting' && update.revision > countdown.revision) {
+        a.off('match:progress', listener);
+        resolve(update);
+      }
+    };
+    a.on('match:progress', listener);
+  });
+  b.disconnect();
+  const waiting = await Promise.race([reset, delay(5_000).then(() => { throw new Error('Countdown did not reset'); })]);
+  assert.equal(waiting.opponent.ready, false);
+  assert.equal(waiting.startsAt, null);
+  assert.equal(waiting.puzzle, null);
+  const resumed = await api.connect(guest);
+  await send(resumed, 'join', match.id);
+  await send(resumed, 'ready', match.id);
+  await api.advance(3_000);
+  const url = `/api/matches/${match.id}/forfeit`;
+  const forfeited = await api.json(url, { accessToken: guest.accessToken, body: {} });
+  assert.equal(forfeited.reason, 'forfeit');
+  assert.equal(forfeited.result.eloAfter, 984);
+  assert.equal((await api.json(url, { accessToken: guest.accessToken, body: {} })).result.eloAfter, 984);
+  assert.equal((await api.snapshot(host, match)).result.eloAfter, 1016);
+});
+
+test('a revoked or expired access session cannot join or receive match updates', async (context) => {
+  const api = await setup(context, { accessTtl: 3 });
+  const host = await api.account();
+  const guest = await api.account();
+  const socket = await api.connect(guest);
+  const match = await api.invite(host, guest);
+  await api.json('/api/auth/logout', { body: { refreshToken: guest.refreshToken }, expected: 204 });
+  // The server disconnects a revoked socket before acknowledging any state.
+  const revoked = new Promise((resolve) => socket.once('disconnect', resolve));
+  socket.emit('match:join', { matchId: match.id }, (reply) => assert.equal(reply.match, undefined));
+  await revoked;
+  const expiresAt = JSON.parse(Buffer.from(host.accessToken.split('.')[1], 'base64url')).exp * 1000;
+  await delay(Math.max(0, expiresAt - Date.now() + 50));
+  for (const user of [guest, host]) {
+    const rejected = api.client(user);
+    await new Promise((resolve, reject) => {
+      rejected.once('connect', () => reject(new Error('Unexpected socket authentication')));
+      rejected.once('connect_error', (error) => {
+        assert.equal(error.data.status, 401);
+        resolve();
+      });
+      rejected.connect();
+    });
+  }
+});

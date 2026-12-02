@@ -9,12 +9,15 @@ import { createRankedRouter } from './ranked/router.ts';
 import { createScoresRouter } from './scores/router.ts';
 import { createRubikRouter } from './rubik/router.ts';
 import type { SolveCube } from './rubik/contracts.ts';
+import { createMatchesRouter } from './matches/router.ts';
+import type { MatchStore } from './matches/store.ts';
 
 interface AuthOptions {
   pool: Pool;
   jwtSecrets: JwtSecrets;
   accessTokenTtlSeconds?: number;
   solveCube?: SolveCube;
+  matches?: MatchStore;
 }
 
 export function createApp(auth?: AuthOptions) {
@@ -32,6 +35,7 @@ export function createApp(auth?: AuthOptions) {
     app.use('/api/games/puzzle', createRankedRouter(auth.pool, authenticate, 'puzzle'));
     app.use('/api/games/caro', createRankedRouter(auth.pool, authenticate, 'caro'));
     if (auth.solveCube) app.use('/api/games/rubik', createRubikRouter(authenticate, auth.solveCube));
+    if (auth.matches) app.use('/api/matches', createMatchesRouter(auth.matches, authenticate));
     app.use('/api', createScoresRouter(auth.pool, authenticate));
   }
 
