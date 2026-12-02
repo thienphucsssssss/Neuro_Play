@@ -8,6 +8,7 @@ import 'auth/secure_token_store.dart';
 import 'core/api_client.dart';
 import 'game_app.dart';
 import 'games/rubik/cube_solve_api.dart';
+import 'matches/match_api.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -25,8 +26,11 @@ void main() {
       create: (_) =>
           AuthController(api: api, tokenStore: const SecureTokenStore())
             ..restore(),
-      child: Provider<CubeSolveApi>.value(
-        value: api,
+      child: MultiProvider(
+        providers: [
+          Provider<CubeSolveApi>.value(value: api),
+          Provider<MatchApi>.value(value: api),
+        ],
         child: GameApp(
           checkApi: api.checkHealth,
           sudokuApi: api,

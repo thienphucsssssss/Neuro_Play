@@ -34,6 +34,8 @@ Sau khi đăng nhập, mở **Sudoku** và chọn **Dễ**, **Vừa** hoặc **K
 
 **Xếp hình** và **Cờ Caro** có chế độ **Xếp hạng** và **Luyện tập**. Chọn **Xếp hạng** để máy chủ xác nhận các nước đi và lưu kết quả sau ván. **Luyện tập** giữ gợi ý Xếp hình và hoàn tác Caro. Mở tab **Xếp hạng** để lọc điểm theo trò, mức chơi và thời gian, hoặc tab **Hồ sơ** để xem lịch sử và đăng xuất.
 
+Mở **Thách đấu Sudoku** ở Trang chủ để mời theo tên tài khoản. Sau khi đối thủ chấp nhận, cả hai xác nhận sẵn sàng và giải cùng một đề. Nếu mất mạng, quay lại trong 45 giây kể từ lần máy chủ ghi nhận kết nối để tiếp tục bàn đang chơi. Màn kết quả hiện điểm và thay đổi ELO. Xem ELO hiện tại ở **Hồ sơ**. [Kế hoạch Tuần 9](docs/week-9-realtime-elo-plan.md)
+
 ## MySQL
 
 Mở MySQL client bằng tài khoản quản trị tại thư mục dự án. Tạo database `game_tri_tue` rồi nạp schema.
@@ -45,11 +47,12 @@ SOURCE server/sql/001_initial.sql;
 SOURCE server/sql/002_auth_sessions.sql;
 SOURCE server/sql/003_sudoku_progress.sql;
 SOURCE server/sql/004_ranked_games.sql;
+SOURCE server/sql/005_realtime_matches.sql;
 ```
 
 Lệnh `SOURCE` dùng đường dẫn tương đối với thư mục mở MySQL client. Tạo tài khoản ứng dụng với quyền `SELECT`, `INSERT`, `UPDATE`, `DELETE` trên database này. Sao chép `server/.env.example` thành `server/.env` nếu chưa có file cấu hình, rồi điền host, cổng và thông tin tài khoản. Kiểm tra kết nối và dữ liệu mẫu bằng `npm.cmd run db:check` trong `server/`.
 
-Nếu đã chạy bản Tuần 4 hoặc Tuần 5, nạp thêm `004_ranked_games.sql` bằng tài khoản quản trị. Với các bản cũ hơn, nạp mọi migration còn thiếu theo thứ tự. Đề Sudoku Tuần 3 vẫn tái tạo được và cần mở ván mới để nhận điểm. Lịch sử Xếp hình và Caro bắt đầu từ các ván Xếp hạng Tuần 6.
+Nếu nâng từ Tuần 8, nạp `005_realtime_matches.sql` bằng tài khoản quản trị trước khi khởi động máy chủ mới. Các tài khoản hiện có bắt đầu với ELO 1000. Với các bản cũ hơn, nạp mọi migration còn thiếu theo thứ tự. Đề Sudoku Tuần 3 vẫn tái tạo được và cần mở ván mới để nhận điểm. Lịch sử Xếp hình và Caro bắt đầu từ các ván Xếp hạng Tuần 6.
 
 Tạo hai khóa khác nhau bằng cách chạy lệnh sau hai lần rồi điền vào `JWT_ACCESS_SECRET` và `JWT_REFRESH_SECRET` trong `server/.env`.
 
@@ -69,6 +72,6 @@ $dbData = Join-Path $env:LOCALAPPDATA 'GameTriTue/MySQL/data'
 
 ## Kiểm tra mã nguồn
 
-Chạy `npm.cmd test` và `npm.cmd run build` trong `server/`. Để chạy `npm.cmd run test:auth`, cấu hình `AUTH_TEST_DB_NAME`, `AUTH_TEST_DB_USER`, `AUTH_TEST_DB_PASSWORD`, và khi cần `AUTH_TEST_DB_HOST`, `AUTH_TEST_DB_PORT` trong `server/.env.auth-test`. Dùng schema thử nghiệm riêng có tên kết thúc bằng `_test` và cấp thêm quyền `CREATE`, `REFERENCES` cho tài khoản test để bộ kiểm thử tự nạp migration.
+Chạy `npm.cmd test` và `npm.cmd run build` trong `server/`. Để chạy `npm.cmd run test:auth` và `npm.cmd run test:matches`, cấu hình `AUTH_TEST_DB_NAME`, `AUTH_TEST_DB_USER`, `AUTH_TEST_DB_PASSWORD` và khi cần `AUTH_TEST_DB_HOST`, `AUTH_TEST_DB_PORT` trong `server/.env.auth-test`. Dùng schema thử nghiệm riêng có tên kết thúc bằng `_test` và nạp đủ migration bằng tài khoản quản trị trước khi chạy. Cấp thêm quyền `CREATE`, `REFERENCES` cho tài khoản test để bộ kiểm thử auth chạy lại các lệnh khởi tạo Tuần 1–6.
 
 Chạy `flutter analyze` và `flutter test` trong `app/`. Xem [thiết kế Tuần 1](docs/week-1.md), [hợp đồng xác thực Tuần 2](docs/week-2-auth-plan.md), [kế hoạch Sudoku Tuần 3](docs/week-3-sudoku-plan.md), [chấm điểm Tuần 4](docs/week-4-sudoku-plan.md), [hai trò Tuần 5](docs/week-5-puzzle-caro-plan.md) và [xếp hạng Tuần 6](docs/week-6-leaderboard-plan.md).

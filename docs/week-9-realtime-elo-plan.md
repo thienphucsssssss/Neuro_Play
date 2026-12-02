@@ -42,3 +42,17 @@ Triển khai **Thách đấu Sudoku 1 đấu 1** theo mục 5, 6, 7.8 và 9 củ
 ## Giả định về phạm vi
 
 Tuần 9 dùng Sudoku làm game thách đấu đầu tiên, mời qua tên tài khoản và chạy trên một tiến trình Node.js. ELO dùng chung cho ba mức Sudoku. Các mốc thời gian và hệ số ELO ở trên là thông số đề xuất cho bản đầu. Chat 1–1 thuộc Tuần 10 theo master plan.
+
+## Kết quả nghiệm thu
+
+- Build APK debug và chạy trên hai giả lập độc lập Android 16 (API 36). Mời, chấp nhận, sẵn sàng và điền hết đề trên cả hai máy. Đối chiếu đủ 81 ô đã hiển thị, cùng `startsAt` và tiến độ của đối thủ. Đóng rồi mở lại app của người được mời giữa trận. Ô đã nhập và số lỗi được giữ nguyên.
+- Đối chiếu trận `26c96ee4-a715-44ca-8a6e-dac2c81c4bf5` với hai bản ghi `match_results`. Sau trận, Hồ sơ trên hai máy lần lượt hiện ELO 1016 và 984. Trận không tạo bản ghi điểm chơi đơn.
+
+| Kết quả trên Android và MySQL | Thời gian | Lỗi | Điểm | ELO trước → sau |
+| --- | ---: | ---: | ---: | ---: |
+| Người mời thắng | 107 giây | 0 | 786 | 1000 → 1016 |
+| Người được mời thua | 108 giây | 1 | 734 | 1000 → 984 |
+
+- Tắt Wi-Fi và bật chế độ máy bay trên máy được mời trong trận kế tiếp. Sau hạn nối lại 45 giây, máy người mời nhận kết quả thắng. Khi mở lại mạng, máy người được mời nhận kết quả thua đã lưu. MySQL ghi lý do `disconnected` và thay đổi ELO tương ứng.
+- Đóng app cả hai máy để hết hạn nối lại. Trận được hủy với lý do `no_contest` và ELO giữ nguyên. Trong một trận khác, người mời giải xong rồi đóng app. Khi đối thủ bỏ cuộc, kết quả vẫn giữ điểm của lượt hoàn thành.
+- Nâng schema từ Tuần 8 khi đã có tài khoản. Số tài khoản giữ nguyên và ELO ban đầu là 1000. Chạy lại migration giữ ELO đã thay đổi. Build TypeScript, 23 test Node.js, 19 test tích hợp auth/game, 7 test tích hợp thách đấu với MySQL, phân tích tĩnh Dart và 73 test Flutter đều đạt.

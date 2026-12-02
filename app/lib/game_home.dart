@@ -10,6 +10,9 @@ import 'core/practice_widgets.dart';
 import 'games/ranked/ranked_screen.dart';
 import 'games/rubik/cube_entry_screen.dart';
 import 'games/rubik/cube_solve_api.dart';
+import 'matches/match_api.dart';
+import 'matches/match_controller.dart';
+import 'matches/match_screen.dart';
 import 'scores/competition_api.dart';
 import 'scores/leaderboard_pane.dart';
 import 'scores/profile_pane.dart';
@@ -36,6 +39,7 @@ class GameHome extends StatefulWidget {
 class _GameHomeState extends State<GameHome> {
   late final AppLifecycleListener _lifecycle;
   late final PracticeStore _store;
+  MatchController? _matches;
   late Future<void> _load;
   Future<void> _writes = Future<void>.value();
   PracticeProgress? _progress;
@@ -49,19 +53,28 @@ class _GameHomeState extends State<GameHome> {
   void initState() {
     super.initState();
     final auth = context.read<AuthController>();
+    if (context.read<MatchApi?>() case final api?) {
+      final matches = _matches = MatchController(api, auth);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(matches.connect());
+      });
+    }
     _store = PracticeStore(auth.user!.id);
     _load = _loadPractice();
     _lifecycle = AppLifecycleListener(
       onResume: () {
+        _matches?.setForeground(true);
         unawaited(auth.reloadProfile());
         setState(() {});
       },
+      onPause: () => _matches?.setForeground(false),
     );
   }
 
   @override
   void dispose() {
     _lifecycle.dispose();
+    _matches?.dispose();
     super.dispose();
   }
 
@@ -218,6 +231,31 @@ class _GameHomeState extends State<GameHome> {
                             practice,
                           ],
                           const SizedBox(height: 24),
+                          if (_matches case final matches?) ...[
+                            ListenableBuilder(
+                              listenable: matches,
+                              builder: (context, _) => ListTile(
+                                tileColor: NeuroTheme.card,
+                                leading: const Icon(Icons.groups_2_outlined),
+                                title: const Text('Thách đấu Sudoku'),
+                                subtitle: Text(
+                                  matches.active != null
+                                      ? 'Quay lại trận đang chơi'
+                                      : matches.incomingCount > 0
+                                      ? '${matches.incomingCount} lời mời mới'
+                                      : 'Mời bạn đấu 1 đấu 1 · ELO',
+                                ),
+                                trailing: const Icon(Icons.chevron_right),
+                                onTap: () => Navigator.of(context).push<void>(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) =>
+                                        MatchScreen(controller: matches),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 24),
+                          ],
                           _SkillLibrary(
                             onSudoku: auth.busy ? null : _play,
                             onCube: cubeApi == null

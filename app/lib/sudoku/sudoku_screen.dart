@@ -9,6 +9,7 @@ import 'sudoku_api.dart';
 import 'sudoku_board.dart';
 import 'sudoku_game.dart';
 import 'sudoku_grid.dart';
+import 'sudoku_keypad.dart';
 import 'sudoku_puzzle.dart';
 import 'sudoku_result.dart';
 
@@ -268,7 +269,7 @@ class _SudokuScreenState extends State<SudokuScreen> {
         if (playing) ...[
           _SelectedCell(board: board, selected: selected),
           const SizedBox(height: 8),
-          _SudokuKeypad(
+          SudokuKeypad(
             digitsEnabled:
                 canEdit && (!board.noteMode || board.valueAt(selected!) == 0),
             eraseEnabled: canEdit,
@@ -494,70 +495,6 @@ class _ElapsedDisplayState extends State<_ElapsedDisplay> {
   );
 }
 
-class _SudokuKeypad extends StatelessWidget {
-  const _SudokuKeypad({
-    required this.digitsEnabled,
-    required this.eraseEnabled,
-    required this.onDigit,
-    required this.onErase,
-    this.enlarged = false,
-  });
-
-  final bool digitsEnabled;
-  final bool eraseEnabled;
-  final ValueChanged<int> onDigit;
-  final VoidCallback onErase;
-  final bool enlarged;
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      const gap = 8.0;
-      final columns = ((constraints.maxWidth + gap) / (NeuroTheme.touch + gap))
-          .floor()
-          .clamp(1, 5);
-      final width = (constraints.maxWidth - gap * (columns - 1)) / columns;
-      return Wrap(
-        spacing: gap,
-        runSpacing: gap,
-        children: [
-          for (var digit = 1; digit <= 9; digit++)
-            SizedBox(
-              width: width,
-              height: NeuroTheme.touch,
-              child: OutlinedButton(
-                key: ValueKey(
-                  '${enlarged ? 'enlarged' : 'sudoku'}-digit-$digit',
-                ),
-                style: OutlinedButton.styleFrom(padding: EdgeInsets.zero),
-                onPressed: digitsEnabled ? () => onDigit(digit) : null,
-                child: Text(
-                  '$digit',
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontFeatures: NeuroTheme.digits,
-                  ),
-                ),
-              ),
-            ),
-          SizedBox(
-            width: width,
-            height: NeuroTheme.touch,
-            child: Tooltip(
-              message: 'Xóa số',
-              child: OutlinedButton(
-                style: OutlinedButton.styleFrom(padding: EdgeInsets.zero),
-                onPressed: eraseEnabled ? onErase : null,
-                child: const Icon(Icons.backspace_outlined, size: 18),
-              ),
-            ),
-          ),
-        ],
-      );
-    },
-  );
-}
-
 class _ExpandedSudoku extends StatefulWidget {
   const _ExpandedSudoku({
     required this.game,
@@ -695,7 +632,7 @@ class _ExpandedSudokuState extends State<_ExpandedSudoku> {
                     ),
                   ),
                 ),
-                _SudokuKeypad(
+                SudokuKeypad(
                   digitsEnabled:
                       canEdit &&
                       (!board.noteMode || board.valueAt(selected!) == 0),

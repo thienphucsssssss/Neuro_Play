@@ -54,7 +54,7 @@ export function createAuthRouter(pool: Pool, tokens: ReturnType<typeof createTok
       const [[{ id }]] = await connection.query<(RowDataPacket & { id: string })[]>(
         'SELECT CAST(LAST_INSERT_ID() AS CHAR) AS id',
       );
-      const user: UserProfile = { id, username, email, displayName, avatarUrl: null };
+      const user: UserProfile = { id, username, email, displayName, avatarUrl: null, elo: 1000 };
       return response.status(201).json({ user });
     } catch (error) {
       if (error instanceof Error && 'code' in error && error.code === 'ER_DUP_ENTRY') {

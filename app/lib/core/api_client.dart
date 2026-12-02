@@ -3,11 +3,14 @@ import 'package:dio/dio.dart';
 import '../auth/auth_models.dart';
 import '../games/rubik/cube.dart';
 import '../games/rubik/cube_solve_api.dart';
+import '../matches/match_api.dart';
+import '../matches/match_socket.dart';
 import '../scores/competition_api.dart';
 import '../sudoku/sudoku_api.dart';
 import '../sudoku/sudoku_puzzle.dart';
 
-class ApiClient implements AuthApi, SudokuApi, CompetitionApi, CubeSolveApi {
+class ApiClient
+    implements AuthApi, SudokuApi, CompetitionApi, CubeSolveApi, MatchApi {
   final _http = Dio(
     BaseOptions(
       baseUrl: const String.fromEnvironment(
@@ -18,6 +21,48 @@ class ApiClient implements AuthApi, SudokuApi, CompetitionApi, CubeSolveApi {
       receiveTimeout: const Duration(seconds: 5),
     ),
   );
+
+  @override
+  Future<List<MatchSnapshot>> matches(String token) => _competition(
+    '/api/matches',
+    token,
+    (value) => (value['matches'] as List<dynamic>)
+        .map((match) => MatchSnapshot.fromJson(match as Map<String, dynamic>))
+        .toList(),
+  );
+
+  @override
+  Future<MatchSnapshot> invite(
+    String token,
+    String username,
+    SudokuDifficulty difficulty,
+    String requestId,
+  ) => _competition(
+    '/api/matches',
+    token,
+    MatchSnapshot.fromJson,
+    body: {
+      'username': username,
+      'difficulty': difficulty.name,
+      'requestId': requestId,
+    },
+  );
+
+  @override
+  Future<MatchSnapshot> decide(
+    String token,
+    String id,
+    MatchDecision decision,
+  ) => _competition(
+    '/api/matches/$id/${decision.name}',
+    token,
+    MatchSnapshot.fromJson,
+    body: const {},
+  );
+
+  @override
+  Future<MatchSocket> openMatches(String token) =>
+      SocketIoMatches.open(_http.options.baseUrl, token);
 
   Future<void> checkHealth() async {
     final response = await _http.get<Map<String, dynamic>>('/health');

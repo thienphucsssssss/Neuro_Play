@@ -2,6 +2,7 @@ import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql
 import { transact } from '../config/transaction.ts';
 import { generateSudoku } from './generator.ts';
 import type { SudokuDifficulty } from './generator.ts';
+import { evaluateSudokuMove, sudokuScore } from './rules.ts';
 
 interface Session extends RowDataPacket {
   gameId: number;
@@ -42,8 +43,6 @@ export class SudokuRequestError extends Error {
     this.status = status;
   }
 }
-
-const scoreMaximums: Record<SudokuDifficulty, number> = { easy: 1000, medium: 1500, hard: 2000 };
 
 export function startSudoku(pool: Pool, userId: string, difficulty: SudokuDifficulty, seed: string, puzzle: number[]) {
   return transact(pool, async (connection) => {
@@ -120,11 +119,8 @@ export function applySudokuMove(pool: Pool, userId: string, move: SudokuMove) {
     const { puzzle, solution } = generateSudoku(seed, session.difficulty);
     if (puzzle[cellIndex] !== 0) throw new SudokuRequestError(400, 'Không thể sửa ô cho sẵn.');
 
-    const correct = value === 0 ? null : value === solution[cellIndex];
-    const digit = String(value);
-    const isChanged = progress.board[cellIndex] !== digit;
-    const mistakes = progress.mistakes + Number(isChanged && correct === false);
-    const board = progress.board.slice(0, cellIndex) + digit + progress.board.slice(cellIndex + 1);
+    const { board, correct, mistake } = evaluateSudokuMove(progress.board, solution, cellIndex, value);
+    const mistakes = progress.mistakes + mistake;
     const solved = board === solution.join('');
 
     const [result] = await connection.execute<ResultSetHeader>(
@@ -167,7 +163,7 @@ export function submitSudoku(pool: Pool, userId: string, sessionId: string, boar
 
     const durationSec = Number(progress.durationSec);
     const { mistakes } = progress;
-    const score = Math.max(0, scoreMaximums[difficulty] - 2 * durationSec - 50 * mistakes);
+    const score = sudokuScore(difficulty, durationSec, mistakes);
     await connection.execute(
       `INSERT INTO scores (session_id, user_id, game_id, difficulty, score, duration_sec, mistakes)
        VALUES (CAST(? AS UNSIGNED), CAST(? AS UNSIGNED), ?, ?, ?, ?, ?)`,
