@@ -4,6 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import 'auth/auth_controller.dart';
+import 'chat/chat_api.dart';
+import 'chat/chat_controller.dart';
+import 'chat/chat_inbox_screen.dart';
 import 'core/neuro_theme.dart';
 import 'core/practice_progress.dart';
 import 'core/practice_widgets.dart';
@@ -40,6 +43,7 @@ class _GameHomeState extends State<GameHome> {
   late final AppLifecycleListener _lifecycle;
   late final PracticeStore _store;
   MatchController? _matches;
+  ChatController? _chat;
   late Future<void> _load;
   Future<void> _writes = Future<void>.value();
   PracticeProgress? _progress;
@@ -59,15 +63,26 @@ class _GameHomeState extends State<GameHome> {
         if (mounted) unawaited(matches.connect());
       });
     }
+    if (context.read<ChatApi?>() case final api?) {
+      final chat = _chat = ChatController(api, auth);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(chat.connect());
+      });
+    }
     _store = PracticeStore(auth.user!.id);
     _load = _loadPractice();
     _lifecycle = AppLifecycleListener(
       onResume: () {
         _matches?.setForeground(true);
+        _chat?.setForeground(true);
         unawaited(auth.reloadProfile());
         setState(() {});
       },
-      onPause: () => _matches?.setForeground(false),
+      onHide: () => _chat?.setForeground(false),
+      onPause: () {
+        _matches?.setForeground(false);
+        _chat?.setForeground(false);
+      },
     );
   }
 
@@ -75,6 +90,7 @@ class _GameHomeState extends State<GameHome> {
   void dispose() {
     _lifecycle.dispose();
     _matches?.dispose();
+    _chat?.dispose();
     super.dispose();
   }
 
@@ -183,6 +199,39 @@ class _GameHomeState extends State<GameHome> {
     final practice = _practice(today, progress);
     return Scaffold(
       appBar: AppBar(
+        actions: [
+          if (_destination == 0 && _chat != null)
+            ListenableBuilder(
+              listenable: _chat!,
+              builder: (context, _) {
+                final chat = _chat!;
+                return IconButton(
+                  tooltip: chat.unread == 0
+                      ? 'Tin nhắn'
+                      : 'Tin nhắn, ${chat.unread} tin chưa đọc',
+                  onPressed: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) => ChatInboxScreen(controller: chat),
+                    ),
+                  ),
+                  icon: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      const Icon(Icons.chat_bubble_outline_rounded),
+                      if (chat.unread > 0)
+                        Positioned(
+                          top: -8,
+                          right: -9,
+                          child: ExcludeSemantics(
+                            child: ChatUnreadBadge(chat.unread),
+                          ),
+                        ),
+                    ],
+                  ),
+                );
+              },
+            ),
+        ],
         title: switch (_destination) {
           1 => const Text('Bảng xếp hạng'),
           2 => const Text('Hồ sơ'),

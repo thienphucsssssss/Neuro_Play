@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../auth/auth_controller.dart';
 import '../auth/auth_models.dart';
+import '../core/request_id.dart';
 import '../sudoku/sudoku_puzzle.dart';
 import 'match_api.dart';
 
@@ -192,7 +193,7 @@ final class MatchController extends ChangeNotifier {
             existing.username == username &&
             existing.difficulty == difficulty
         ? existing.id
-        : _uuid();
+        : newRequestId();
     _inviteRequest = (username: username, difficulty: difficulty, id: id);
     await _http(() async {
       final update = await auth.requestWithSession(
@@ -330,17 +331,5 @@ final class MatchController extends ChangeNotifier {
     _retry?.cancel();
     _detach();
     super.dispose();
-  }
-
-  static String _uuid() {
-    final random = Random.secure();
-    final bytes = List.generate(16, (_) => random.nextInt(256));
-    bytes[6] = (bytes[6] & 15) | 64;
-    bytes[8] = (bytes[8] & 63) | 128;
-    final hex = bytes
-        .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
-        .join();
-    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
-        '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
   }
 }

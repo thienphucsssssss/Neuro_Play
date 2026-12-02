@@ -51,3 +51,11 @@ Người dùng chọn bố cục Socialite cho hai màn riêng và cách bố tr
 ## Giả định về phạm vi
 
 Bản đầu dùng tin nhắn văn bản 1–1, bắt đầu cuộc trò chuyện bằng tên tài khoản và chạy trên một tiến trình Node.js. Badge và thông báo cập nhật khi app kết nối. Phạm vi nghiệm thu tập trung vào gửi nhận hai chiều, lịch sử tin nhắn, trạng thái online và số chưa đọc.
+
+## Kết quả nghiệm thu
+
+- Build APK debug và chạy trên hai giả lập độc lập Android 16 (API 36). Mở cuộc trò chuyện theo tên tài khoản, gửi và nhận hai chiều, xem giờ gửi và badge chưa đọc ở mép phải hộp thư. Tin đầu tiên làm badge tăng lên 1 ở Trang chủ và hộp thư, rồi về 0 khi người nhận mở màn chat.
+- Đóng app người nhận để xác minh nhãn **Ngoại tuyến** trên máy gửi. Gửi thêm hai tin, mở lại app người nhận và kiểm tra nhãn online cùng badge 2. Badge giữ nguyên khi chỉ vào hộp thư và về 0 sau khi mở cuộc trò chuyện.
+- Đối chiếu cuộc trò chuyện thử nghiệm `1` trong MySQL. Bốn tin `seq` 1–4 khớp nội dung, người gửi, thời gian và thứ tự. Mốc đọc của hai tài khoản đều là 4 sau luồng trên. Nạp lại migration `006` giữ nguyên lịch sử.
+- Kiểm thử lại thách đấu Sudoku khi chat đang kết nối. Hai máy nhận lời mời, bắt đầu trận và hiển thị ELO 1016 và 984 sau khi một người bỏ cuộc. Buổi nghiệm thu sử dụng một tiến trình Node.js trên cùng schema sau khi dừng tiến trình QA cũ của Tuần 9.
+- Phân tích tĩnh Dart, 78 test Flutter, 23 test Node.js, 19 test xác thực và trò chơi, 7 test thách đấu và 4 test tích hợp chat với MySQL đều đạt. Test tự động xác minh gửi lại với cùng mã sau khi mất xác nhận, phân trang và nối lại, số chưa đọc đồng bộ giữa hai kết nối cùng tài khoản, cùng việc từ chối người ngoài cuộc và phiên hết hạn.
