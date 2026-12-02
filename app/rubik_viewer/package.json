@@ -1,0 +1,12 @@
+{
+  "name": "neuro-play-cube-viewer-build",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "esbuild node_modules/three/build/three.module.js --bundle --format=iife --global-name=THREE --minify --legal-comments=inline --outfile=../assets/rubik/three.min.js && node -e \"require('node:fs').copyFileSync('node_modules/three/LICENSE', '../assets/rubik/THREE-LICENSE.txt')\""
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "three": "0.187.0"
+  }
+}

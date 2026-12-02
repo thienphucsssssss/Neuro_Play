@@ -1,0 +1,2 @@
+# Preserve the generated Three.js bundle byte for byte.
+app/assets/rubik/three.min.js -text -diff linguist-generated=true

@@ -12,6 +12,7 @@ import { requireLiveSession } from '../src/auth/live-session.ts';
 import { createTokens } from '../src/auth/tokens.ts';
 import { generateSudoku } from '../src/sudoku/generator.ts';
 import { createSudokuRouter } from '../src/sudoku/router.ts';
+import { createRubikSolver } from '../src/rubik/solver.ts';
 import { close, serve } from '../test-support/http.mjs';
 
 const {
@@ -110,6 +111,23 @@ async function login(api, body, identifier = body.username) {
   assert.equal(typeof tokens.refreshToken, 'string');
   return tokens;
 }
+
+test('Rubik endpoint uses live JWT sessions and returns no moves for a solved cube', async (context) => {
+  const cube = createRubikSolver();
+  context.after(() => cube.close());
+  const { auth, request } = await startApi(context, createApp({ pool, jwtSecrets, solveCube: cube.solve }));
+  const account = credentials();
+  await register(auth, account);
+  const tokens = await login(auth, account);
+  const path = '/api/games/rubik/solve';
+  const body = { facelets: 'UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB' };
+  assert.equal((await request(path, { body })).status, 401);
+  const response = await request(path, { body, accessToken: tokens.accessToken });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { moves: [], moveCount: 0 });
+  assert.equal((await auth('logout', { body: { refreshToken: tokens.refreshToken } })).status, 204);
+  assert.equal((await request(path, { body, accessToken: tokens.accessToken })).status, 401);
+});
 
 test('register normalizes identity, returns the profile and rejects both duplicate keys', async (context) => {
   const api = await authApi(context);

@@ -7,6 +7,7 @@ import 'auth/auth_controller.dart';
 import 'auth/secure_token_store.dart';
 import 'core/api_client.dart';
 import 'game_app.dart';
+import 'games/rubik/cube_solve_api.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -15,6 +16,8 @@ void main() {
       'assets/fonts/OFL-SourceSans3.txt',
     );
     yield LicenseEntryWithLineBreaks(const ['Source Sans 3'], license);
+    final three = await rootBundle.loadString('assets/rubik/THREE-LICENSE.txt');
+    yield LicenseEntryWithLineBreaks(const ['Three.js'], three);
   });
   final api = ApiClient();
   runApp(
@@ -22,10 +25,13 @@ void main() {
       create: (_) =>
           AuthController(api: api, tokenStore: const SecureTokenStore())
             ..restore(),
-      child: GameApp(
-        checkApi: api.checkHealth,
-        sudokuApi: api,
-        competitionApi: api,
+      child: Provider<CubeSolveApi>.value(
+        value: api,
+        child: GameApp(
+          checkApi: api.checkHealth,
+          sudokuApi: api,
+          competitionApi: api,
+        ),
       ),
     ),
   );

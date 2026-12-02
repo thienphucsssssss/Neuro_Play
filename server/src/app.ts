@@ -7,11 +7,14 @@ import type { JwtSecrets } from './config/env.ts';
 import { createSudokuRouter } from './sudoku/router.ts';
 import { createRankedRouter } from './ranked/router.ts';
 import { createScoresRouter } from './scores/router.ts';
+import { createRubikRouter } from './rubik/router.ts';
+import type { SolveCube } from './rubik/contracts.ts';
 
 interface AuthOptions {
   pool: Pool;
   jwtSecrets: JwtSecrets;
   accessTokenTtlSeconds?: number;
+  solveCube?: SolveCube;
 }
 
 export function createApp(auth?: AuthOptions) {
@@ -28,6 +31,7 @@ export function createApp(auth?: AuthOptions) {
     app.use('/api/games/sudoku', createSudokuRouter(auth.pool, authenticate));
     app.use('/api/games/puzzle', createRankedRouter(auth.pool, authenticate, 'puzzle'));
     app.use('/api/games/caro', createRankedRouter(auth.pool, authenticate, 'caro'));
+    if (auth.solveCube) app.use('/api/games/rubik', createRubikRouter(authenticate, auth.solveCube));
     app.use('/api', createScoresRouter(auth.pool, authenticate));
   }
 

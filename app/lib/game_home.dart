@@ -8,6 +8,9 @@ import 'core/neuro_theme.dart';
 import 'core/practice_progress.dart';
 import 'core/practice_widgets.dart';
 import 'games/ranked/ranked_screen.dart';
+import 'games/rubik/cube_entry_screen.dart';
+import 'games/rubik/cube_solution_screen.dart';
+import 'games/rubik/cube_solve_api.dart';
 import 'scores/competition_api.dart';
 import 'scores/leaderboard_pane.dart';
 import 'scores/profile_pane.dart';
@@ -137,9 +140,31 @@ class _GameHomeState extends State<GameHome> {
     );
   }
 
+  void _openCube(CubeSolveApi api) {
+    final auth = context.read<AuthController>();
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => CubeEntryScreen(
+          solve: (context, cube) async {
+            final moves = await auth.requestWithSession(
+              (token) => api.solveCube(token, cube),
+            );
+            if (!context.mounted) return;
+            await Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => CubeSolutionScreen(start: cube, moves: moves),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthController>();
+    final cubeApi = context.watch<CubeSolveApi?>();
     final today = DateTime.now();
     final progress = _progress;
     final daily = _DailyChallenge(
@@ -205,6 +230,9 @@ class _GameHomeState extends State<GameHome> {
                           const SizedBox(height: 24),
                           _SkillLibrary(
                             onSudoku: auth.busy ? null : _play,
+                            onCube: cubeApi == null
+                                ? null
+                                : () => _openCube(cubeApi),
                             onPuzzle: () => _openGame(ScoreGame.puzzle),
                             onCaro: () => _openGame(ScoreGame.caro),
                           ),
@@ -480,11 +508,13 @@ class _DailyArt extends StatelessWidget {
 class _SkillLibrary extends StatelessWidget {
   const _SkillLibrary({
     required this.onSudoku,
+    required this.onCube,
     required this.onPuzzle,
     required this.onCaro,
   });
 
   final VoidCallback? onSudoku;
+  final VoidCallback? onCube;
   final VoidCallback onPuzzle;
   final VoidCallback onCaro;
 
@@ -502,12 +532,13 @@ class _SkillLibrary extends StatelessWidget {
             background: NeuroTheme.sudokuFill,
             onTap: onSudoku,
           ),
-          const _GameRow(
+          _GameRow(
             title: 'Khối lập phương 3D',
-            description: 'Tìm quy luật xoay · Sắp có',
+            description: 'Quét màu và xem từng bước giải',
             icon: Icons.view_in_ar_outlined,
             color: NeuroTheme.cube,
             background: NeuroTheme.cubeFill,
+            onTap: onCube,
           ),
         ],
       ),
