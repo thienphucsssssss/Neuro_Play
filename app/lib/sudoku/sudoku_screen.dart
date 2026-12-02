@@ -1,12 +1,15 @@
 import 'dart:async';
-import 'dart:collection';
 
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/neuro_theme.dart';
 import '../core/practice_progress.dart';
+import 'scan/sudoku_scan_screen.dart';
 import 'sudoku_api.dart';
 import 'sudoku_board.dart';
+import 'sudoku_coach.dart';
 import 'sudoku_game.dart';
 import 'sudoku_grid.dart';
 import 'sudoku_keypad.dart';
@@ -36,9 +39,12 @@ class SudokuScreen extends StatefulWidget {
 class _SudokuScreenState extends State<SudokuScreen> {
   late final SudokuGame _game;
   late final ScrollController _scroll;
+  final _coachCard = GlobalKey();
   bool _confirmingExit = false;
-  int? _hintIndex;
-  String? _hintMessage;
+  SudokuHint? _coachHint;
+  CoachExplanation? _coachExplanation;
+  CancelToken? _coachRequest;
+  bool _revealed = false;
   SudokuResult? _handledResult;
   PracticeProgress? _practice;
   DateTime? _completedAt;
@@ -66,6 +72,7 @@ class _SudokuScreenState extends State<SudokuScreen> {
 
   @override
   void dispose() {
+    _coachRequest?.cancel();
     _game.dispose();
     _scroll.dispose();
     super.dispose();
@@ -105,44 +112,86 @@ class _SudokuScreenState extends State<SudokuScreen> {
   }
 
   void _clearHint() {
-    if (_hintMessage == null) return;
+    _coachRequest?.cancel();
+    if (_coachHint == null) return;
     setState(() {
-      _hintIndex = null;
-      _hintMessage = null;
+      _coachHint = null;
+      _coachExplanation = null;
+      _coachRequest = null;
+      _revealed = false;
     });
   }
 
   void _select(int index) {
-    if (index != _hintIndex) _clearHint();
+    if (index != _coachHint?.targetCell) _clearHint();
     _game.select(index);
   }
 
   void _hint(SudokuBoard board) {
-    final selected = board.selected;
-    final preferred = selected == null
-        ? const <int>[]
-        : board.candidatesAt(selected);
-    final int? target = preferred.isNotEmpty
-        ? selected
-        : Iterable<int>.generate(81)
-              .where((index) => board.candidatesAt(index).length == 1)
-              .firstOrNull;
-    if (target == null) {
-      setState(() {
-        _hintIndex = null;
-        _hintMessage = 'Chọn một ô trống để xem các số có thể điền.';
-      });
+    final hint = findSudokuHint(board, _game.boardRevision);
+    if (hint == null) return;
+    if (_coachHint case final previous?
+        when previous.boardRevision == hint.boardRevision &&
+            previous.targetCell == hint.targetCell &&
+            previous.technique == hint.technique &&
+            previous.unit == hint.unit) {
       return;
     }
-    final candidates = target == selected
-        ? preferred
-        : board.candidatesAt(target);
-    _game.select(target);
+    _coachRequest?.cancel();
+    final api = widget.api;
+    final session = _game.sessionId;
+    final request =
+        api is SudokuCoachApi &&
+            session != null &&
+            hint.technique != SudokuHintTechnique.review
+        ? CancelToken()
+        : null;
+    _game.select(hint.targetCell);
     setState(() {
-      _hintIndex = target;
-      _hintMessage = candidates.length == 1
-          ? '${_position(target)} chỉ còn số ${candidates.single} sau khi loại các số đã có trong hàng, cột và khối.'
-          : '${_position(target)} còn các khả năng ${candidates.join(', ')}. Kiểm tra các ô liên quan để loại trừ thêm.';
+      _coachHint = hint;
+      _coachExplanation = null;
+      _coachRequest = request;
+      _revealed = false;
+    });
+    if (request != null && api is SudokuCoachApi && session != null) {
+      unawaited(_explain(api as SudokuCoachApi, session, hint, request));
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final card = _coachCard.currentContext;
+      if (mounted && identical(_coachHint, hint) && card != null) {
+        unawaited(
+          Scrollable.ensureVisible(
+            card,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          ),
+        );
+      }
+    });
+  }
+
+  Future<void> _explain(
+    SudokuCoachApi api,
+    String session,
+    SudokuHint hint,
+    CancelToken request,
+  ) async {
+    CoachExplanation? explanation;
+    try {
+      explanation = await widget.authorize(
+        (token) => api.explainSudoku(token, session, hint, request),
+      );
+    } on Exception {
+      // The local explanation is already available.
+    }
+    if (!mounted ||
+        request.isCancelled ||
+        !identical(_coachHint, hint) ||
+        _game.boardRevision != hint.boardRevision) {
+      return;
+    }
+    setState(() {
+      _coachExplanation = explanation;
+      _coachRequest = null;
     });
   }
 
@@ -245,6 +294,16 @@ class _SudokuScreenState extends State<SudokuScreen> {
         const SizedBox(height: 16),
         entry,
       ],
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) ...[
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          onPressed: () => Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(builder: (_) => const SudokuScanScreen()),
+          ),
+          icon: const Icon(Icons.document_scanner_outlined),
+          label: const Text('Quét đề Sudoku'),
+        ),
+      ],
     ],
   );
 
@@ -266,7 +325,8 @@ class _SudokuScreenState extends State<SudokuScreen> {
     final grid = SudokuGrid(
       board: board,
       onSelect: _game.canInteract ? _select : null,
-      hint: _hintIndex,
+      hint: _coachHint?.targetCell,
+      evidence: _coachHint?.evidenceCells ?? const {},
       lastCorrect: _lastCorrect(_game, board),
     );
     final control = Column(
@@ -305,16 +365,14 @@ class _SudokuScreenState extends State<SudokuScreen> {
               ),
               OutlinedButton(
                 onPressed: _game.canInteract ? () => _hint(board) : null,
-                child: const Text('Gợi ý'),
+                child: const Text('AI Coach'),
               ),
               OutlinedButton(onPressed: _zoom, child: const Text('Phóng to')),
             ],
           ),
           const SizedBox(height: 8),
         ],
-        if (_hintMessage case final message?)
-          _HintMessage(message: message, number: _hintIndex != null)
-        else if (_game.error == null)
+        if (_coachHint == null && _game.error == null)
           Semantics(
             liveRegion: true,
             child: Text(
@@ -390,8 +448,20 @@ class _SudokuScreenState extends State<SudokuScreen> {
         else ...[
           grid,
           const SizedBox(height: 12),
-          control,
         ],
+        if (_coachHint case final hint?) ...[
+          const SizedBox(height: 8),
+          _CoachCard(
+            key: _coachCard,
+            hint: hint,
+            explanation: _coachExplanation,
+            loading: _coachRequest != null,
+            revealed: _revealed,
+            onReveal: () => setState(() => _revealed = true),
+          ),
+          const SizedBox(height: 12),
+        ],
+        if (!wide) control,
       ],
     );
   }
@@ -429,11 +499,21 @@ class _SelectedCell extends StatelessWidget {
   }
 }
 
-class _HintMessage extends StatelessWidget {
-  const _HintMessage({required this.message, required this.number});
+class _CoachCard extends StatelessWidget {
+  const _CoachCard({
+    required this.hint,
+    required this.explanation,
+    required this.loading,
+    required this.revealed,
+    required this.onReveal,
+    super.key,
+  });
 
-  final String message;
-  final bool number;
+  final SudokuHint hint;
+  final CoachExplanation? explanation;
+  final bool loading;
+  final bool revealed;
+  final VoidCallback onReveal;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -449,17 +529,54 @@ class _HintMessage extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 8,
         children: [
-          if (number)
-            const CircleAvatar(
-              radius: 11,
-              foregroundColor: NeuroTheme.onPrimary,
-              backgroundColor: NeuroTheme.onPrimaryContainer,
-              child: Text('1'),
-            ),
+          const CircleAvatar(
+            radius: 11,
+            foregroundColor: NeuroTheme.onPrimary,
+            backgroundColor: NeuroTheme.onPrimaryContainer,
+            child: Text('1'),
+          ),
           Expanded(
-            child: Text(
-              message,
-              style: const TextStyle(color: NeuroTheme.onPrimaryContainer),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 6,
+              children: [
+                Text(
+                  hint.title,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                Text(
+                  _position(hint.targetCell),
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                Text(
+                  explanation?.fromAi == true
+                      ? explanation!.text
+                      : hint.explanation,
+                  style: const TextStyle(color: NeuroTheme.onPrimaryContainer),
+                ),
+                if (hint.technique == SudokuHintTechnique.candidates &&
+                    explanation?.fromAi == true)
+                  Text('Có thể điền ${hint.candidates.join(', ')}.'),
+                if (hint.digit case final digit?)
+                  if (revealed)
+                    Text(
+                      'Số cần điền là $digit.',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    )
+                  else
+                    TextButton(
+                      onPressed: onReveal,
+                      child: const Text('Xem số'),
+                    ),
+                Text(
+                  loading
+                      ? 'Đang tải diễn giải…'
+                      : explanation?.fromAi == true
+                      ? 'Diễn giải AI'
+                      : 'Gợi ý trên thiết bị',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
             ),
           ),
         ],

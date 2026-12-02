@@ -17,26 +17,33 @@
 
 **Tệp dự kiến** — Thêm `app/lib/sudoku/sudoku_coach.dart`, `app/test/sudoku_coach_test.dart`, `server/src/sudoku/coach.ts` và `server/test/sudoku-coach.test.mjs`. Tích hợp vào `sudoku_screen.dart`, `sudoku_board.dart`, `api_client.dart` và router Sudoku. Tận dụng `SudokuBoard.candidatesAt`, lưới và cách làm nổi ô hiện có.
 
-- [ ] Kiểm thử bộ suy luận với ô chỉ còn một số, số chỉ xuất hiện ở một vị trí trong hàng/cột/khối, bàn có lỗi và bàn chưa có bước chắc chắn. Khi có xung đột, ưu tiên chỉ vị trí cần rà soát. Khi chưa có bước chắc chắn, chỉ hướng rà soát ứng viên.
-- [ ] Định nghĩa `SudokuHint` với `technique`, `targetCell`, `candidates`, `evidenceCells` và `boardRevision`. Phần nội dung xác định bằng luật trên thiết bị chạy được ngoại tuyến. Dùng cùng một kết quả có cấu trúc để tô lưới và dựng lời giải thích dự phòng.
-- [ ] Thêm `POST /api/games/sudoku/coach` nhận `sessionId`, `moveNo` và ngữ cảnh của bước gợi ý. Server xác thực phiên JWT, kiểm tra quyền sở hữu và đối chiếu bàn đã lưu trước khi gửi dữ kiện cần thiết cho LLM. Giữ khóa API ở máy chủ. Cache theo trạng thái bàn và loại gợi ý, giới hạn số lần gọi theo tài khoản và dùng timeout. Đề xuất 10 lượt diễn giải/phút/tài khoản và timeout 5 giây để kiểm thử bản đầu.
-- [ ] Giữ dữ kiện Sudoku, vị trí ô và số điền được xác định bởi bộ luật. Yêu cầu LLM trả giải thích tiếng Việt có cấu trúc, với tham chiếu đến dữ kiện đã cấp để ứng dụng chèn số và tọa độ theo đúng bước. Nếu đầu ra chứa dữ kiện ngoài bước, dịch vụ chưa cấu hình, quá thời gian hoặc mất mạng, dùng phần giải thích dự phòng. Khi bàn đã đổi, bỏ phản hồi theo revision cũ.
-- [ ] Chạy `npm.cmd run build`, `npm.cmd test` và `flutter test test/sudoku_coach_test.dart`. Nghiệm thu trên bản không có khóa và, khi đã có cấu hình được cấp, thử một yêu cầu thật để đối chiếu lý do với các ô được đánh dấu. Kiểm tra timeout, vượt giới hạn và truy cập phiên của người khác bằng bộ kiểm thử tích hợp.
+- [x] Kiểm thử bộ suy luận với ô chỉ còn một số, số chỉ xuất hiện ở một vị trí trong hàng/cột/khối, bàn có lỗi và bàn chưa có bước chắc chắn. Khi có xung đột, ưu tiên chỉ vị trí cần rà soát. Khi chưa có bước chắc chắn, chỉ hướng rà soát ứng viên.
+- [x] Định nghĩa `SudokuHint` với `technique`, `targetCell`, `candidates`, `evidenceCells` và `boardRevision`. Phần nội dung xác định bằng luật trên thiết bị chạy được ngoại tuyến. Dùng cùng một kết quả có cấu trúc để tô lưới và dựng lời giải thích dự phòng.
+- [x] Thêm `POST /api/games/sudoku/coach` nhận `sessionId`, `moveNo` và ngữ cảnh của bước gợi ý. Server xác thực phiên JWT, kiểm tra quyền sở hữu và đối chiếu bàn đã lưu. Máy chủ giữ khóa API, cache theo trạng thái bàn và loại gợi ý, giới hạn 10 lượt/phút/tài khoản và dừng chờ LLM sau 5 giây.
+- [x] Bộ luật xác định vị trí ô, số điền và căn cứ của gợi ý. Sau khi kiểm tra bước, máy chủ gửi tên kỹ thuật và hai cách giải thích tiếng Việt đã duyệt để LLM chọn. Phản hồi chỉ được dùng khi có chỉ số hợp lệ. Nếu dịch vụ chưa cấu hình, quá thời gian hoặc mất mạng, ứng dụng giữ giải thích trên thiết bị. Khi bàn đã đổi, ứng dụng bỏ phản hồi theo revision cũ.
+- [x] Chạy `npm.cmd run build`, `npm.cmd test` và bộ test Flutter. Kiểm tra giao tiếp với dịch vụ LLM bằng máy chủ HTTP mô phỏng, bao gồm phản hồi hợp lệ và timeout. Kiểm tra vượt giới hạn và truy cập phiên của người khác bằng bộ kiểm thử tích hợp MySQL.
 
 ## Hạng mục 2 · Quét, rà soát và giải đề Sudoku
 
 **Tệp dự kiến** — Thêm `app/lib/sudoku/scan/sudoku_scan_screen.dart`, `sudoku_scan_review.dart`, `sudoku_ocr.dart`, `app/lib/sudoku/sudoku_solver.dart` và bộ test trong `app/test/sudoku_scan/`. Dùng lại thư viện `camera`, mẫu quản lý vòng đời và quyền Android ở màn quét Rubik, cùng lưới và bàn phím Sudoku.
 
-- [ ] Dùng ảnh đề in có sẵn với đáp án chuẩn để thử ML Kit Text Recognition trên thiết bị. Chuẩn hóa hướng ảnh, cắt theo khung 9×9, lấy vị trí từng ký tự và gán bằng tâm của ký tự. Nếu có nhiều ký tự trong một ô, ký tự không phải 1–9 hoặc vị trí mơ hồ, giữ ô ở trạng thái cần kiểm tra. Google khuyến nghị đủ độ nét và kích thước ký tự khoảng 16 × 16 px trở lên. [ML Kit Text Recognition trên Android](https://developers.google.com/ml-kit/vision/text-recognition/v2/android#input-image-guidelines)
-- [ ] Chuẩn hóa đầu ra OCR thành 81 ô gồm chữ số hoặc trạng thái trống, kèm các ô cần rà soát. Mọi đề quét đi qua màn xác nhận. Cho sửa số hoặc xóa ô với bàn phím Sudoku. Xử lý từ chối quyền, camera giả lập không khả dụng, ảnh mờ và số nhận sai bằng luồng chụp lại hoặc nhập tay. Xóa ảnh tạm sau khi xử lý hoặc khi hủy. Ảnh không rời thiết bị.
-- [ ] Bộ giải Flutter kiểm tra trùng hàng/cột/khối rồi đếm đến tối đa hai nghiệm với giới hạn công việc. Hiển thị rõ đề mâu thuẫn, không có nghiệm hoặc có nhiều nghiệm. Chỉ hiển thị lời giải khi xác nhận duy nhất một nghiệm. Số điền bằng bộ giải phải nhìn khác số đề đã xác nhận. Luồng này không tạo phiên điểm, ELO hay thành tích hằng ngày.
-- [ ] Kiểm tra bằng ảnh đầu vào tại giả lập, bộ đề có đáp án chuẩn và camera điện thoại thật khi có thiết bị. Ghi đúng số máy đã thử và tỷ lệ đọc đúng trên bộ ảnh. Bao gồm ảnh xoay, một ô mơ hồ, đề có hai nghiệm và sửa ô trước khi giải. Chạy `flutter test test/sudoku_scan`, `dart analyze` và build APK.
+- [x] Dùng ảnh đề in có sẵn với đáp án chuẩn để thử ML Kit Text Recognition trên thiết bị. Chuẩn hóa hướng ảnh, cắt theo khung 9×9 và gán ký tự nhận được về ô theo vị trí. Nếu có nhiều ký tự trong một ô, ký tự không phải 1–9 hoặc vùng có dấu mực nhưng thiếu chữ số đáng tin cậy, giữ ô ở trạng thái cần kiểm tra. Google khuyến nghị đủ độ nét và kích thước ký tự khoảng 16 × 16 px trở lên. [ML Kit Text Recognition trên Android](https://developers.google.com/ml-kit/vision/text-recognition/v2/android#input-image-guidelines)
+- [x] Chuẩn hóa đầu ra OCR thành 81 ô gồm chữ số hoặc trạng thái trống, kèm các ô cần rà soát. Mọi đề quét đi qua màn xác nhận. Cho sửa số hoặc xóa ô với bàn phím Sudoku. Xử lý từ chối quyền, camera giả lập không khả dụng, ảnh mờ và số nhận sai bằng luồng chụp lại hoặc nhập tay. Xóa ảnh tạm sau khi xử lý hoặc khi hủy. Ảnh không rời thiết bị.
+- [x] Bộ giải Flutter kiểm tra trùng hàng/cột/khối rồi đếm đến tối đa hai nghiệm với giới hạn công việc. Hiển thị rõ đề mâu thuẫn, không có nghiệm hoặc có nhiều nghiệm. Chỉ hiển thị lời giải khi xác nhận duy nhất một nghiệm. Số điền bằng bộ giải phải nhìn khác số đề đã xác nhận. Luồng này không tạo phiên điểm, ELO hay thành tích hằng ngày.
+- [x] Kiểm tra bằng ảnh đề có đáp án chuẩn trên một giả lập Android, gồm ảnh xoay, ô mơ hồ và sửa ô trước khi giải. Dùng test Dart kiểm tra đề có nhiều nghiệm, xung đột và giới hạn công việc. Chạy `dart analyze`, bộ test Flutter và build APK.
 
 ## Nghiệm thu và bàn giao
 
-- [ ] Trên Android, kích hoạt AI Coach trong một ván chơi đơn, đối chiếu ô và giải thích, rồi bật chế độ máy bay để kiểm tra bản dự phòng. Mở ảnh đề in qua luồng quét, sửa một ô và xác minh lời giải. Quay lại Sudoku và thử một ván chơi đơn, kiểm tra điểm lưu theo luồng hiện có.
-- [ ] Kiểm tra Rubik vẫn xin quyền và chụp đúng, Thách đấu không có đường mở AI Coach hoặc nhập đề chụp, lịch sử chat và bảng xếp hạng vẫn tải được.
-- [ ] Khi chốt mẫu, ghi lựa chọn trong kế hoạch, tạo nhánh `codex/week-11-ai-coach-sudoku-ocr` từ `ad2e088` và commit kế hoạch trước mã. Sau nghiệm thu, ghi kết quả chạy và các giới hạn quan sát được trước khi merge và gắn tag `week-11`.
+- [x] Trên Android, kích hoạt AI Coach trong ván chơi đơn, đối chiếu ô và giải thích. Ngắt cổng chuyển tiếp tới API rồi kiểm tra lại bản dự phòng. Mở ảnh đề in, sửa các ô được đánh dấu và đối chiếu lời giải. Dùng test tích hợp MySQL kiểm tra nộp ván và lưu điểm theo luồng hiện có.
+- [x] Mở Tin nhắn và Bảng xếp hạng trên Android. Mở camera Rubik và chụp một mặt để đến bước xem lại màu. Chạy lại test tích hợp Thách đấu, điểm Sudoku, ELO, chat và bảng xếp hạng. Đường mở AI Coach và OCR nằm ở luồng Sudoku chơi đơn.
+- [x] Ghi lựa chọn giao diện, tạo nhánh `codex/week-11-ai-coach-sudoku-ocr` từ `ad2e088` và commit kế hoạch trước khi viết mã.
+
+### Kết quả kiểm thử
+
+- Giả lập Android 16 (API 36) mở được camera Sudoku, chụp, chuyển sang màn căn lưới và mở lại camera khi chọn **Chụp lại**.
+- Với đề thử có 47 chữ số, ảnh gốc đọc đúng 44 số và đánh dấu 3 ô. Sau khi người dùng điền lại ba ô, lời giải khớp 81/81 ô. Với ảnh xoay 90° rồi xoay lại trong app, OCR đọc đúng 45 số và đánh dấu 2 ô. Cả hai lượt đều không có chữ số sai được điền tự động.
+- `dart analyze` sạch, 84 test Flutter và 27 test Node.js đều qua. Các bộ tích hợp xác thực và điểm số (20), thách đấu (7) và chat (4) đều qua với MySQL. APK debug `android-x64` build thành công.
+- Phạm vi nghiệm thu là một giả lập. Thử OCR bằng camera điện thoại thật và gọi nhà cung cấp LLM thật còn chờ thiết bị và cấu hình tương ứng.
 
 ## Ảnh tham khảo để chốt trước khi code
 

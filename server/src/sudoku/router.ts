@@ -1,10 +1,12 @@
 import express from 'express';
 import type { ErrorRequestHandler, RequestHandler } from 'express';
 import type { Pool } from 'mysql2/promise';
+import { rateLimit } from 'express-rate-limit';
 import type { UserProfile } from '../auth/live-session.ts';
 import { generateSudoku, isSudokuDifficulty, newSudokuSeed, SudokuGenerationExhausted } from './generator.ts';
 import type { SudokuDifficulty } from './generator.ts';
-import { applySudokuMove, startSudoku, submitSudoku, SudokuRequestError } from './store.ts';
+import { applySudokuMove, startSudoku, submitSudoku, sudokuCoachBoard, SudokuRequestError } from './store.ts';
+import { makeSudokuCoach, validateCoachStep } from './coach.ts';
 
 const invalidInput = { error: 'Dữ liệu Sudoku không hợp lệ.' };
 const retryLater = { error: 'Chưa thể tạo đề Sudoku. Vui lòng thử lại.' };
@@ -27,6 +29,7 @@ export function createSudokuRouter(
   pool: Pool,
   authenticate: RequestHandler,
   generatePuzzle: (seed: string, difficulty: SudokuDifficulty) => { puzzle: number[] } = generateSudoku,
+  coach = makeSudokuCoach(),
 ) {
   const router = express.Router();
   const json = express.json({ limit: '16kb' });
@@ -77,6 +80,32 @@ export function createSudokuRouter(
     const user: UserProfile = response.locals.user;
     const result = await submitSudoku(pool, user.id, sessionId, board);
     return response.json(result);
+  });
+
+  router.post('/coach', authenticate, rateLimit({
+    windowMs: 60_000,
+    limit: 10,
+    keyGenerator: (_request, response) => (response.locals.user as UserProfile).id,
+    message: { error: 'Bạn có thể dùng gợi ý trên thiết bị trong lúc chờ.' },
+  }), json, async (request, response) => {
+    const body: unknown = request.body;
+    if (!isBody(body)) return response.status(400).json(invalidInput);
+    const { sessionId, moveNo, technique, targetCell, candidates, unit } = body;
+    if (!isSessionId(sessionId) || !isIntegerBetween(moveNo, 0, Number.MAX_SAFE_INTEGER) ||
+        !isIntegerBetween(targetCell, 0, 80) ||
+        (technique !== 'nakedSingle' && technique !== 'hiddenSingle' && technique !== 'candidates') ||
+        !Array.isArray(candidates) || candidates.length < 1 || candidates.length > 9 ||
+        !candidates.every((value: unknown) => isIntegerBetween(value, 1, 9)) ||
+        (unit !== undefined && !isIntegerBetween(unit, 0, 26))) {
+      return response.status(400).json(invalidInput);
+    }
+    const user: UserProfile = response.locals.user;
+    const board = await sudokuCoachBoard(pool, user.id, sessionId, moveNo);
+    const step = { technique, targetCell, candidates, unit } as const;
+    if (!validateCoachStep(board, step)) {
+      return response.status(422).json({ error: 'Gợi ý không khớp bàn hiện tại.' });
+    }
+    return response.json(await coach.explain(board, step));
   });
 
   const handleError: ErrorRequestHandler = (error: unknown, _request, response, next) => {

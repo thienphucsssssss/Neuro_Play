@@ -12,6 +12,7 @@ import { requireLiveSession } from '../src/auth/live-session.ts';
 import { createTokens } from '../src/auth/tokens.ts';
 import { generateSudoku } from '../src/sudoku/generator.ts';
 import { createSudokuRouter } from '../src/sudoku/router.ts';
+import { makeSudokuCoach, validateCoachStep } from '../src/sudoku/coach.ts';
 import { createRubikSolver } from '../src/rubik/solver.ts';
 import { close, serve } from '../test-support/http.mjs';
 
@@ -314,6 +315,49 @@ test('logout with a previously rotated refresh token revokes only that session w
   assert.equal(revokedRefresh.status, 401);
   const unaffected = await api('refresh', { body: { refreshToken: separate.refreshToken } });
   assert.equal(unaffected.status, 200);
+});
+
+test('Sudoku Coach verifies ownership, board revision, proof and request budget', async (context) => {
+  let calls = 0;
+  const coach = makeSudokuCoach(async ({ choices }) => {
+    calls++;
+    return choices[1];
+  });
+  const { request, auth } = await startApi(context, createApp({ pool, jwtSecrets, coach }));
+  const [owner, outsider] = [credentials(), credentials()];
+  await register(auth, owner);
+  await register(auth, outsider);
+  const { accessToken } = await login(auth, owner);
+  const other = await login(auth, outsider);
+  const { sessionId, puzzle } = await (await request('/api/games/sudoku/new', {
+    accessToken, body: { difficulty: 'easy' },
+  })).json();
+  const proofs = puzzle.flatMap((value, targetCell) => value ? [] :
+    Array.from({ length: 9 }, (_, digit) => ({
+      technique: 'nakedSingle', targetCell, candidates: [digit + 1],
+    })).filter((step) => validateCoachStep(puzzle, step)));
+  let found = proofs[0];
+  if (!found) {
+    const targetCell = puzzle.indexOf(0);
+    const row = Math.floor(targetCell / 9);
+    const col = targetCell % 9;
+    const seen = new Set(puzzle.filter((_, cell) => Math.floor(cell / 9) === row ||
+      cell % 9 === col || Math.floor(cell / 27) === Math.floor(row / 3) && Math.floor(cell % 9 / 3) === Math.floor(col / 3)));
+    found = { technique: 'candidates', targetCell, candidates: Array.from({ length: 9 }, (_, i) => i + 1).filter((i) => !seen.has(i)) };
+  }
+  const path = '/api/games/sudoku/coach';
+  const body = { sessionId, moveNo: 0, ...found };
+  assert.equal((await request(path, { body })).status, 401);
+  assert.equal((await request(path, { body, accessToken: other.accessToken })).status, 404);
+  assert.equal((await request(path, { body: { ...body, moveNo: 1 }, accessToken })).status, 409);
+  assert.equal((await request(path, { body: { ...body, targetCell: puzzle.findIndex(Boolean) }, accessToken })).status, 422);
+  for (let count = 0; count < 8; count++) {
+    const response = await request(path, { body, accessToken });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).source, 'ai');
+  }
+  assert.equal(calls, 1);
+  assert.equal((await request(path, { body, accessToken })).status, 429);
 });
 
 test('Sudoku creates an active puzzle with its own authenticated user and a reproducible server seed', async (context) => {

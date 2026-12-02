@@ -95,6 +95,21 @@ async function lockSudoku(connection: PoolConnection, userId: string, sessionId:
   return { session, seed: session.seed, progress };
 }
 
+export async function sudokuCoachBoard(pool: Pool, userId: string, sessionId: string, moveNo: number) {
+  const snapshot = await transact(pool, async (connection) => {
+    const { session, seed, progress } = await lockSudoku(connection, userId, sessionId);
+    if (session.status !== 'active' || progress.durationSec !== null || Number(progress.moveNo) !== moveNo) {
+      throw new SudokuRequestError(409, 'Bàn Sudoku đã thay đổi.');
+    }
+    return { seed, difficulty: session.difficulty, board: [...progress.board].map(Number) };
+  });
+  const { solution } = generateSudoku(snapshot.seed, snapshot.difficulty);
+  if (snapshot.board.some((digit, cell) => digit !== 0 && digit !== solution[cell])) {
+    throw new SudokuRequestError(422, 'Hãy kiểm tra các ô đã điền trước khi xin giải thích.');
+  }
+  return snapshot.board;
+}
+
 export function applySudokuMove(pool: Pool, userId: string, move: SudokuMove) {
   return transact(pool, async (connection) => {
     const { sessionId, moveNo, cellIndex, value } = move;

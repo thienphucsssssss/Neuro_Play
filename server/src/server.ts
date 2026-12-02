@@ -9,6 +9,7 @@ import { attachMatches } from './matches/realtime.ts';
 import { MatchStore } from './matches/store.ts';
 import { ChatStore } from './chat/store.ts';
 import { attachChat } from './chat/realtime.ts';
+import { coachFromEnvironment } from './sudoku/coach.ts';
 
 const host = process.env.HOST ?? '127.0.0.1';
 const port = parsePort(process.env.PORT ?? '3000', 'PORT');
@@ -17,7 +18,9 @@ const cubeSolver = createRubikSolver();
 const pool = createDatabasePool();
 const matches = new MatchStore(pool);
 const chat = new ChatStore(pool);
-const server = createServer(createApp({ pool, jwtSecrets, solveCube: cubeSolver.solve, matches, chat }));
+const server = createServer(createApp({
+  pool, jwtSecrets, solveCube: cubeSolver.solve, matches, chat, coach: coachFromEnvironment(),
+}));
 server.once('close', () => void cubeSolver.close());
 const io = new SocketServer(server, { pingInterval: 5_000, pingTimeout: 8_000, maxHttpBufferSize: 16_384 });
 const tokens = createTokens(jwtSecrets);
