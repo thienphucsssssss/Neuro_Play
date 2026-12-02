@@ -19,6 +19,7 @@ class SudokuScreen extends StatefulWidget {
     required this.authorize,
     this.initialDifficulty,
     this.recordPractice,
+    this.challengeEntry,
     super.key,
   });
 
@@ -26,6 +27,7 @@ class SudokuScreen extends StatefulWidget {
   final SudokuAuthorize authorize;
   final SudokuDifficulty? initialDifficulty;
   final PracticeProgress? Function(SudokuResult, DateTime)? recordPractice;
+  final Widget? challengeEntry;
 
   @override
   State<SudokuScreen> createState() => _SudokuScreenState();
@@ -238,6 +240,10 @@ class _SudokuScreenState extends State<SudokuScreen> {
           child: Text(difficulty.label),
         ),
         const SizedBox(height: 8),
+      ],
+      if (widget.challengeEntry case final entry?) ...[
+        const SizedBox(height: 16),
+        entry,
       ],
     ],
   );

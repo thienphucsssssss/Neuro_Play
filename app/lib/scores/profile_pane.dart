@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../auth/auth_controller.dart';
 import '../core/neuro_theme.dart';
 import '../games/game_widgets.dart';
+import '../matches/elo_badge.dart';
 import 'competition_api.dart';
 import 'score_paging.dart';
 import 'score_widgets.dart';
@@ -113,8 +114,13 @@ class _ProfilePaneState extends State<ProfilePane> {
             tileColor: NeuroTheme.card,
             leading: ScoreAvatar(name: user.displayName, url: user.avatarUrl),
             title: Text(user.displayName),
-            subtitle: Text(
-              '@${user.username}\n${user.email}\nELO thách đấu ${user.elo}',
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 6,
+              children: [
+                Text('@${user.username}\n${user.email}'),
+                EloBadge(rating: user.elo),
+              ],
             ),
           ),
           if (auth.message case final message?)

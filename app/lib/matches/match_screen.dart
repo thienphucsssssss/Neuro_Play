@@ -8,6 +8,7 @@ import '../sudoku/sudoku_board.dart';
 import '../sudoku/sudoku_grid.dart';
 import '../sudoku/sudoku_keypad.dart';
 import '../sudoku/sudoku_puzzle.dart';
+import 'elo_badge.dart';
 import 'match_api.dart';
 import 'match_controller.dart';
 
@@ -201,19 +202,30 @@ class _MatchScreenState extends State<MatchScreen> {
       if (controller.recent.isNotEmpty) ...[
         const SizedBox(height: 24),
         Text('Trận gần đây', style: Theme.of(context).textTheme.titleLarge),
-        for (final match in controller.recent)
-          ListTile(
-            onTap: () => setState(() => _selected = match.id),
-            leading: const Icon(Icons.history),
-            title: Text('@${match.opponent.username}'),
-            subtitle: Text(
-              '${_resultTitle(match)} · ${match.difficulty.label}',
-            ),
-            trailing: const Icon(Icons.chevron_right),
-          ),
+        for (final match in controller.recent) _recentMatch(match),
       ],
     ],
   );
+
+  Widget _recentMatch(MatchSnapshot match) {
+    final rating = match.rating;
+    final decided = rating != null && rating.outcome != MatchOutcome.cancelled;
+    return ListTile(
+      onTap: () => setState(() => _selected = match.id),
+      leading: decided
+          ? _OutcomeMark(outcome: rating.outcome, size: 40)
+          : const Icon(Icons.history),
+      title: Text('@${match.opponent.username}'),
+      subtitle: Text(
+        decided
+            ? match.difficulty.label
+            : '${_endStatus(match)} · ${match.difficulty.label}',
+      ),
+      trailing: decided
+          ? EloDeltaBadge(delta: rating.after - rating.before)
+          : const Icon(Icons.chevron_right),
+    );
+  }
 }
 
 class _MatchRound extends StatefulWidget {
@@ -437,22 +449,14 @@ class _MatchRoundState extends State<_MatchRound> {
 
   Widget _result() {
     final rating = match.rating;
-    final delta = rating == null ? null : rating.after - rating.before;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Notice(switch (rating?.outcome) {
-          MatchOutcome.win => Icons.emoji_events_outlined,
-          MatchOutcome.draw => Icons.handshake_outlined,
-          MatchOutcome.loss => Icons.flag_outlined,
-          _ => Icons.info_outline,
-        }, _resultTitle(match)),
+        if (rating == null || rating.outcome == MatchOutcome.cancelled)
+          _Notice(Icons.info_outline, _endStatus(match)),
         if (rating != null) ...[
-          const SizedBox(height: 12),
-          Text(
-            'ELO ${rating.before} → ${rating.after} (${delta! > 0 ? '+' : ''}$delta)',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
+          _RatingResult(rating: rating),
+          const SizedBox(height: 8),
         ],
         if (match.startsAt != null)
           for (final (label, player) in [
@@ -488,17 +492,141 @@ class _MatchRoundState extends State<_MatchRound> {
 String _time(int seconds) =>
     '${(seconds ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}';
 
-String _resultTitle(MatchSnapshot match) => switch (match.rating?.outcome) {
-  MatchOutcome.win => 'Bạn thắng',
-  MatchOutcome.loss => 'Bạn thua',
-  MatchOutcome.draw => 'Hòa',
-  _ => switch (match.reason) {
-    'declined' => 'Lời mời đã bị từ chối',
-    'invite_expired' => 'Lời mời đã hết hạn',
-    'ready_expired' => 'Hết thời gian sẵn sàng',
-    _ => 'Trận đã hủy',
-  },
+String _endStatus(MatchSnapshot match) => switch (match.reason) {
+  'declined' => 'Lời mời đã bị từ chối',
+  'invite_expired' => 'Lời mời đã hết hạn',
+  'ready_expired' => 'Hết thời gian sẵn sàng',
+  _ => 'Trận đã hủy',
 };
+
+class _RatingResult extends StatelessWidget {
+  const _RatingResult({required this.rating});
+
+  final MatchRating rating;
+
+  @override
+  Widget build(BuildContext context) {
+    final delta = EloDeltaBadge(delta: rating.after - rating.before);
+    final type = Theme.of(context).textTheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: NeuroTheme.card,
+        border: Border.all(color: NeuroTheme.rule),
+        borderRadius: BorderRadius.circular(NeuroTheme.cardRadius),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 16,
+          children: [
+            if (rating.outcome != MatchOutcome.cancelled)
+              _OutcomeMark(outcome: rating.outcome, size: 56, announce: true),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ExcludeSemantics(
+                    child: Text(
+                      'ELO',
+                      style: type.labelMedium?.copyWith(
+                        color: NeuroTheme.muted,
+                      ),
+                    ),
+                  ),
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 12,
+                    runSpacing: 4,
+                    children: [
+                      Semantics(
+                        label: 'ELO hiện tại ${rating.after}',
+                        excludeSemantics: true,
+                        child: Text(
+                          '${rating.after}',
+                          style: NeuroTheme.score.copyWith(color: delta.color),
+                        ),
+                      ),
+                      delta,
+                    ],
+                  ),
+                  Text(
+                    'Trước trận ${rating.before}',
+                    style: type.bodySmall?.copyWith(color: NeuroTheme.muted),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OutcomeMark extends StatelessWidget {
+  const _OutcomeMark({
+    required this.outcome,
+    required this.size,
+    this.announce = false,
+  });
+
+  final MatchOutcome outcome;
+  final double size;
+  final bool announce;
+
+  @override
+  Widget build(BuildContext context) {
+    final (glyph, label, color, fill) = switch (outcome) {
+      MatchOutcome.win => (
+        '✓',
+        'Thắng',
+        NeuroTheme.success,
+        NeuroTheme.successFill,
+      ),
+      MatchOutcome.loss => (
+        '✕',
+        'Thua',
+        NeuroTheme.error,
+        NeuroTheme.errorFill,
+      ),
+      MatchOutcome.draw => ('=', 'Hòa', NeuroTheme.muted, NeuroTheme.inset),
+      MatchOutcome.cancelled => (
+        '–',
+        'Trận đã hủy',
+        NeuroTheme.muted,
+        NeuroTheme.inset,
+      ),
+    };
+    return Semantics(
+      label: label,
+      excludeSemantics: true,
+      liveRegion: announce,
+      child: Container(
+        width: size,
+        height: size,
+        padding: const EdgeInsets.all(8),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: fill,
+          borderRadius: BorderRadius.circular(NeuroTheme.cardRadius),
+        ),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            glyph,
+            style: TextStyle(
+              color: color,
+              fontSize: size / 2,
+              height: 1,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class _Notice extends StatelessWidget {
   const _Notice(this.icon, this.label);

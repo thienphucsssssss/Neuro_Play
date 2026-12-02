@@ -12,7 +12,7 @@ import 'games/rubik/cube_entry_screen.dart';
 import 'games/rubik/cube_solve_api.dart';
 import 'matches/match_api.dart';
 import 'matches/match_controller.dart';
-import 'matches/match_screen.dart';
+import 'matches/sudoku_challenge_entry.dart';
 import 'scores/competition_api.dart';
 import 'scores/leaderboard_pane.dart';
 import 'scores/profile_pane.dart';
@@ -123,6 +123,10 @@ class _GameHomeState extends State<GameHome> {
             authorize: auth.requestWithSession,
             initialDifficulty: difficulty,
             recordPractice: _record,
+            challengeEntry: switch (_matches) {
+              final matches? => SudokuChallengeEntry(controller: matches),
+              null => null,
+            },
           ),
         ),
       );
@@ -231,33 +235,9 @@ class _GameHomeState extends State<GameHome> {
                             practice,
                           ],
                           const SizedBox(height: 24),
-                          if (_matches case final matches?) ...[
-                            ListenableBuilder(
-                              listenable: matches,
-                              builder: (context, _) => ListTile(
-                                tileColor: NeuroTheme.card,
-                                leading: const Icon(Icons.groups_2_outlined),
-                                title: const Text('Thách đấu Sudoku'),
-                                subtitle: Text(
-                                  matches.active != null
-                                      ? 'Quay lại trận đang chơi'
-                                      : matches.incomingCount > 0
-                                      ? '${matches.incomingCount} lời mời mới'
-                                      : 'Mời bạn đấu 1 đấu 1 · ELO',
-                                ),
-                                trailing: const Icon(Icons.chevron_right),
-                                onTap: () => Navigator.of(context).push<void>(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) =>
-                                        MatchScreen(controller: matches),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 24),
-                          ],
                           _SkillLibrary(
                             onSudoku: auth.busy ? null : _play,
+                            matches: _matches,
                             onCube: cubeApi == null
                                 ? null
                                 : () => _openCube(cubeApi),
@@ -536,30 +516,40 @@ class _DailyArt extends StatelessWidget {
 class _SkillLibrary extends StatelessWidget {
   const _SkillLibrary({
     required this.onSudoku,
+    required this.matches,
     required this.onCube,
     required this.onPuzzle,
     required this.onCaro,
   });
 
   final VoidCallback? onSudoku;
+  final MatchController? matches;
   final VoidCallback? onCube;
   final VoidCallback onPuzzle;
   final VoidCallback onCaro;
 
   @override
   Widget build(BuildContext context) {
+    Widget sudokuRow([String? notice]) => _GameRow(
+      title: 'Sudoku',
+      description: notice ?? 'Tìm số bằng cách loại trừ',
+      icon: Icons.grid_3x3,
+      color: NeuroTheme.sudoku,
+      background: NeuroTheme.sudokuFill,
+      onTap: onSudoku,
+    );
     final groups = [
       _SkillGroup(
         title: 'Suy luận logic',
         games: [
-          _GameRow(
-            title: 'Sudoku',
-            description: 'Tìm số bằng cách loại trừ',
-            icon: Icons.grid_3x3,
-            color: NeuroTheme.sudoku,
-            background: NeuroTheme.sudokuFill,
-            onTap: onSudoku,
-          ),
+          if (matches case final controller?)
+            ListenableBuilder(
+              listenable: controller,
+              builder: (_, _) =>
+                  sudokuRow(SudokuChallengeEntry.notice(controller)),
+            )
+          else
+            sudokuRow(),
           _GameRow(
             title: 'Khối lập phương 3D',
             description: 'Quét màu và xem từng bước giải',

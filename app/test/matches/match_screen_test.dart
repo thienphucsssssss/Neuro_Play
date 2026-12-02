@@ -1,16 +1,67 @@
 import 'dart:async';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_tri_tue/auth/auth_controller.dart';
 import 'package:game_tri_tue/auth/auth_models.dart';
+import 'package:game_tri_tue/core/api_client.dart';
+import 'package:game_tri_tue/core/neuro_theme.dart';
+import 'package:game_tri_tue/game_home.dart';
 import 'package:game_tri_tue/matches/match_api.dart';
 import 'package:game_tri_tue/matches/match_controller.dart';
 import 'package:game_tri_tue/matches/match_screen.dart';
 import 'package:game_tri_tue/sudoku/sudoku_grid.dart';
 import 'package:game_tri_tue/sudoku/sudoku_puzzle.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 
 void main() {
+  testWidgets('opens the challenge only from the Sudoku game', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(412, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    FlutterSecureStorage.setMockInitialValues({});
+    final api = _Fixture();
+    final games = ApiClient();
+    final auth = AuthController(api: api, tokenStore: api);
+    await auth.login('guest', 'test password');
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AuthController>.value(value: auth),
+          Provider<MatchApi>.value(value: api),
+        ],
+        child: MaterialApp(
+          home: GameHome(
+            sudokuApi: games,
+            competitionApi: games,
+            health: const SizedBox.shrink(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Thách đấu Sudoku'), findsNothing);
+    expect(find.text('Thách đấu 1 đấu 1'), findsNothing);
+
+    final notice = find.text('1 lời mời thách đấu');
+    await tester.ensureVisible(notice);
+    await tester.tap(notice);
+    await tester.pumpAndSettle();
+    expect(find.text('Chọn độ khó'), findsOneWidget);
+    expect(find.text('ELO 1000'), findsOneWidget);
+
+    await tester.tap(find.text('Thách đấu 1 đấu 1'));
+    await tester.pumpAndSettle();
+    expect(find.text('Thách đấu Sudoku'), findsOneWidget);
+    expect(find.text('Chấp nhận'), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Chọn độ khó'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    auth.dispose();
+  });
+
   testWidgets(
     'accepts an invitation and keeps the result after the match ends',
     (tester) async {
@@ -33,13 +84,19 @@ void main() {
 
       api.socket.push(_snapshot('ended', 4, outcome: 'win'));
       await tester.pumpAndSettle();
-      expect(find.text('Bạn thắng'), findsOneWidget);
-      expect(find.text('ELO 1000 → 1016 (+16)'), findsOneWidget);
+      expect(find.text('✓'), findsOneWidget);
+      expect(find.text('Bạn thắng'), findsNothing);
+      expect(find.text('Trước trận 1000'), findsOneWidget);
+      expect(find.text('1016'), findsOneWidget);
+      expect(
+        tester.widget<Text>(find.text('+16')).style?.color,
+        NeuroTheme.success,
+      );
 
       // A late render update must not overwrite the committed result.
       api.socket.push(_snapshot('waiting', 3, ready: true));
       await tester.pump();
-      expect(find.text('Bạn thắng'), findsOneWidget);
+      expect(find.text('✓'), findsOneWidget);
       await tester.tap(find.text('Về sảnh thách đấu'));
       await tester.pumpAndSettle();
       expect(find.text('Mời bạn chơi'), findsOneWidget);
@@ -47,6 +104,42 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       controller.dispose();
       auth.dispose();
+    },
+  );
+
+  testWidgets(
+    'shows an accessible loss mark and a negative ELO in history and results',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      final api = _Fixture(
+        initial: _snapshot('ended', 3, outcome: 'loss', eloAfter: 984),
+      );
+      final auth = AuthController(api: api, tokenStore: api);
+      await auth.login('guest', 'test password');
+      final controller = MatchController(api, auth);
+      await controller.connect();
+      await tester.pumpWidget(
+        MaterialApp(home: MatchScreen(controller: controller)),
+      );
+
+      final mark = find.text('✕');
+      final delta = find.text('−16');
+      await tester.ensureVisible(mark);
+      expect(mark, findsOneWidget);
+      expect(tester.widget<Text>(delta).style?.color, NeuroTheme.error);
+      await tester.tap(mark);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Bạn thua'), findsNothing);
+      expect(find.text('984'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('Thua')), findsWidgets);
+      expect(find.bySemanticsLabel(RegExp('Giảm 16 ELO')), findsWidgets);
+      expect(tester.widget<Text>(delta).style?.color, NeuroTheme.error);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+      auth.dispose();
+      semantics.dispose();
     },
   );
 
@@ -87,6 +180,7 @@ MatchSnapshot _snapshot(
   int revision, {
   bool ready = false,
   String? outcome,
+  int eloAfter = 1016,
 }) {
   Map<String, dynamic> player(String username, bool isReady) => {
     'username': username,
@@ -115,7 +209,7 @@ MatchSnapshot _snapshot(
       'board': '0' * 81,
     },
     if (outcome != null)
-      'result': {'outcome': outcome, 'eloBefore': 1000, 'eloAfter': 1016},
+      'result': {'outcome': outcome, 'eloBefore': 1000, 'eloAfter': eloAfter},
   });
 }
 

@@ -34,7 +34,7 @@ Sau khi đăng nhập, mở **Sudoku** và chọn **Dễ**, **Vừa** hoặc **K
 
 **Xếp hình** và **Cờ Caro** có chế độ **Xếp hạng** và **Luyện tập**. Chọn **Xếp hạng** để máy chủ xác nhận các nước đi và lưu kết quả sau ván. **Luyện tập** giữ gợi ý Xếp hình và hoàn tác Caro. Mở tab **Xếp hạng** để lọc điểm theo trò, mức chơi và thời gian, hoặc tab **Hồ sơ** để xem lịch sử và đăng xuất.
 
-Mở **Thách đấu Sudoku** ở Trang chủ để mời theo tên tài khoản. Sau khi đối thủ chấp nhận, cả hai xác nhận sẵn sàng và giải cùng một đề. Nếu mất mạng, quay lại trong 45 giây kể từ lần máy chủ ghi nhận kết nối để tiếp tục bàn đang chơi. Màn kết quả hiện điểm và thay đổi ELO. Xem ELO hiện tại ở **Hồ sơ**. [Kế hoạch Tuần 9](docs/week-9-realtime-elo-plan.md)
+Vào **Trang chủ → Sudoku → Thách đấu 1 đấu 1** để mời theo tên tài khoản. Sau khi đối thủ chấp nhận, cả hai xác nhận sẵn sàng và giải cùng một đề. Nếu mất mạng, quay lại trong 45 giây kể từ lần máy chủ ghi nhận kết nối để tiếp tục bàn đang chơi. Kết quả thắng có dấu ✓ và kết quả thua có dấu ✕. ELO tăng hiển thị xanh lá với dấu cộng, ELO giảm hiển thị đỏ với dấu trừ. Xem ELO hiện tại trong **Sudoku** hoặc **Hồ sơ**. [Kế hoạch Tuần 9](docs/week-9-realtime-elo-plan.md)
 
 ## MySQL
 
