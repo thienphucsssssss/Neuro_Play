@@ -1,11 +1,13 @@
 import 'package:dio/dio.dart';
 
 import '../auth/auth_models.dart';
+import '../games/rubik/cube.dart';
+import '../games/rubik/cube_solve_api.dart';
 import '../scores/competition_api.dart';
 import '../sudoku/sudoku_api.dart';
 import '../sudoku/sudoku_puzzle.dart';
 
-class ApiClient implements AuthApi, SudokuApi, CompetitionApi {
+class ApiClient implements AuthApi, SudokuApi, CompetitionApi, CubeSolveApi {
   final _http = Dio(
     BaseOptions(
       baseUrl: const String.fromEnvironment(
@@ -23,6 +25,43 @@ class ApiClient implements AuthApi, SudokuApi, CompetitionApi {
       throw StateError('Unexpected response from /health');
     }
   }
+
+  @override
+  Future<List<CubeMove>> solveCube(String accessToken, CubeState cube) =>
+      _request(() async {
+        try {
+          final response = await _http.post<Map<String, dynamic>>(
+            '/api/games/rubik/solve',
+            data: {'facelets': cube.facelets},
+            options: Options(
+              headers: {'Authorization': 'Bearer $accessToken'},
+              receiveTimeout: const Duration(seconds: 13),
+            ),
+          );
+          if (response.data
+              case {
+                'moves': final List<dynamic> tokens,
+                'moveCount': final int count,
+              }
+              when tokens.length == count &&
+                  count <= 100 &&
+                  tokens.every((move) => move is String)) {
+            final moves = tokens
+                .cast<String>()
+                .map(CubeMove.parse)
+                .toList(growable: false);
+            if (cube.applyAll(moves).isSolved) return moves;
+          }
+          throw const FormatException('Invalid cube solution');
+        } on DioException catch (failure) {
+          final status = failure.response?.statusCode;
+          if (failure.response?.data case {'error': final String message}
+              when status == 503 || status == 504) {
+            throw AuthRequestException(message, statusCode: status);
+          }
+          rethrow;
+        }
+      });
 
   @override
   Future<RankedStart> startRanked(

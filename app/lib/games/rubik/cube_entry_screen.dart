@@ -1,0 +1,420 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../auth/auth_controller.dart';
+import '../../core/neuro_theme.dart';
+import '../game_widgets.dart';
+import 'color_scan.dart';
+import 'cube.dart';
+import 'cube_labels.dart';
+import 'scan_screen.dart';
+
+typedef ShowCubeSolution = Future<void> Function(
+  BuildContext context,
+  CubeState cube,
+);
+
+class CubeEntryScreen extends StatelessWidget {
+  const CubeEntryScreen({required this.solve, super.key});
+
+  final ShowCubeSolution solve;
+
+  void _review(BuildContext context, {List<List<Rgb>>? photos}) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => CubeReviewScreen(solve: solve, photos: photos),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => LocalGamePage(
+    title: 'Khối lập phương',
+    children: [
+      Text('Giải khối 3×3', style: Theme.of(context).textTheme.headlineMedium),
+      const Text(
+        'Quét đủ sáu mặt hoặc nhập màu bằng tay để xem từng bước giải trong không gian 3D.',
+      ),
+      FilledButton.icon(
+        onPressed: () async {
+          final photos = await Navigator.of(context).push(
+            MaterialPageRoute<List<List<Rgb>>>(
+              builder: (_) => const CubeScanScreen(),
+            ),
+          );
+          if (context.mounted && photos != null) {
+            _review(context, photos: photos);
+          }
+        },
+        icon: const Icon(Icons.camera_alt_outlined),
+        label: const Text('Quét bằng camera'),
+      ),
+      OutlinedButton(
+        onPressed: () => _review(context),
+        child: const Text('Nhập màu bằng tay'),
+      ),
+    ],
+  );
+}
+
+class CubeReviewScreen extends StatefulWidget {
+  const CubeReviewScreen({required this.solve, this.photos, super.key});
+
+  final ShowCubeSolution solve;
+  final List<List<Rgb>>? photos;
+
+  @override
+  State<CubeReviewScreen> createState() => _CubeReviewScreenState();
+}
+
+class _CubeReviewScreenState extends State<CubeReviewScreen> {
+  late var _photos = widget.photos;
+  late ColorScan? _scan = _photos == null ? null : classifyCubeColors(_photos!);
+  final _edits = <int, CubeFace?>{};
+  CubeFace _selectedFace = CubeFace.u;
+  bool _busy = false;
+  String? _error;
+
+  List<CubeFace?> get _stickers => List.generate(
+    54,
+    (i) => _edits.containsKey(i) ? _edits[i] : _scan?.predictions[i].face,
+  );
+
+  bool _check(int index) {
+    if (_edits.containsKey(index)) return false;
+    final scan = _scan;
+    if (scan == null) return false;
+    final face = CubeFace.values[index ~/ 9];
+    return scan.predictions[index].confidence < lowConfidence ||
+        index % 9 == 4 &&
+            scan.centerConflicts.any(
+              (pair) => pair.$1 == face || pair.$2 == face,
+            );
+  }
+
+  Future<void> _retake() async {
+    final photos = await Navigator.of(context).push(
+      MaterialPageRoute<List<List<Rgb>>>(
+        builder: (_) => CubeScanScreen(initialFaces: _photos),
+      ),
+    );
+    if (!mounted || photos == null) return;
+    setState(() {
+      _photos = photos;
+      _scan = classifyCubeColors(photos);
+      _error = null;
+    });
+  }
+
+  Future<void> _edit(int index, CubeFace? current) async {
+    final face = CubeFace.values[index ~/ 9];
+    final cell = index % 9;
+    final choice = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (context) => SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Mặt ${face.label}, hàng ${cell ~/ 3 + 1}, cột ${cell % 3 + 1}',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            for (final color in CubeFace.values)
+              ListTile(
+                leading: _Swatch(color: color.color),
+                title: Text(color.colorLabel),
+                selected: current == color,
+                trailing: current == color ? const Icon(Icons.check) : null,
+                onTap: () => Navigator.of(context).pop(color.index),
+              ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(-1),
+              child: const Text('Xóa màu ô'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    setState(() {
+      _edits[index] = choice == -1 ? null : CubeFace.values[choice];
+      _error = null;
+    });
+  }
+
+  Future<void> _solve(List<CubeFace?> stickers) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final cube = CubeState.parse(stickers.map((face) => face!.letter).join());
+      await widget.solve(context, cube);
+    } on Exception catch (error) {
+      if (mounted) setState(() => _error = authErrorMessage(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final stickers = _stickers;
+    final counts = CubeColorCounts(stickers);
+    final conflicts = _scan?.centerConflicts ?? const [];
+    final misplaced = counts.misplacedCenters.where(
+      (face) => stickers[face.centerIndex] != null,
+    );
+    final flagged = List.generate(54, _check);
+    final checkCount = flagged.where((value) => value).length;
+    return LocalGamePage(
+      title: 'Kiểm tra màu',
+      maxWidth: 640,
+      children: [
+        Text(
+          _scan == null ? 'Nhập màu cho 54 ô' : 'Kiểm tra 54 ô màu',
+          style: Theme.of(context).textTheme.headlineMedium,
+        ),
+        const Text(
+          'Chạm một ô để đổi màu. Chọn tên mặt bên dưới để chỉnh trên các ô lớn hơn.',
+        ),
+        if (checkCount != 0) Text('Có $checkCount ô đánh dấu ! cần xem lại.'),
+        _CubeNet(
+          stickers: stickers,
+          flagged: flagged,
+          edit: _busy ? null : _edit,
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final face in CubeFace.values)
+              ChoiceChip(
+                label: Text(face.label),
+                selected: _selectedFace == face,
+                onSelected: _busy
+                    ? null
+                    : (_) => setState(() => _selectedFace = face),
+              ),
+          ],
+        ),
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 192),
+            child: _FaceGrid(
+              face: _selectedFace,
+              stickers: stickers,
+              flagged: flagged,
+              edit: _busy ? null : _edit,
+            ),
+          ),
+        ),
+        Text('Số ô theo màu', style: Theme.of(context).textTheme.titleMedium),
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            counts.missing == 0
+                ? 'Đã điền đủ 54 ô.'
+                : 'Còn ${counts.missing} ô chưa điền.',
+          ),
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final face in CubeFace.values)
+              Chip(
+                avatar: _Swatch(color: face.color),
+                label: Text(
+                  '${face.colorLabel} ${counts.counts[face]}/9${counts.counts[face]! > 9 ? ' · Thừa' : ''}',
+                ),
+              ),
+          ],
+        ),
+        if (misplaced.isNotEmpty)
+          Text(
+            'Màu tâm cần sửa ở mặt ${misplaced.map((face) => face.label.toLowerCase()).join(', ')}.',
+          ),
+        if (conflicts.isNotEmpty)
+          Text(
+            'Camera chưa phân biệt được màu tâm của ${conflicts.map((pair) => '${pair.$1.colorLabel.toLowerCase()} và ${pair.$2.colorLabel.toLowerCase()}').join(', ')}. Hãy chụp lại các mặt này.',
+          ),
+        if (_error case final message?)
+          Semantics(liveRegion: true, child: Text(message)),
+        FilledButton(
+          onPressed: _busy || !counts.valid || conflicts.isNotEmpty
+              ? null
+              : () => _solve(stickers),
+          child: Text(
+            _busy
+                ? 'Đang tìm lời giải…'
+                : _error == null
+                ? 'Giải'
+                : 'Thử giải lại',
+          ),
+        ),
+        if (_scan != null)
+          OutlinedButton(
+            onPressed: _busy ? null : _retake,
+            child: const Text('Chụp lại từng mặt'),
+          ),
+      ],
+    );
+  }
+}
+
+typedef _EditSticker = void Function(int index, CubeFace? color);
+
+class _CubeNet extends StatelessWidget {
+  const _CubeNet({
+    required this.stickers,
+    required this.flagged,
+    required this.edit,
+  });
+  final List<CubeFace?> stickers;
+  final List<bool> flagged;
+  final _EditSticker? edit;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: Column(
+      spacing: 4,
+      children: [
+        for (final row in const <List<CubeFace?>>[
+          [null, CubeFace.u, null, null],
+          [CubeFace.l, CubeFace.f, CubeFace.r, CubeFace.b],
+          [null, CubeFace.d, null, null],
+        ])
+          Row(
+            spacing: 4,
+            children: [
+              for (final face in row)
+                Expanded(
+                  child: face == null
+                      ? const SizedBox.shrink()
+                      : _FaceGrid(
+                          face: face,
+                          stickers: stickers,
+                          flagged: flagged,
+                          edit: edit,
+                          compact: true,
+                        ),
+                ),
+            ],
+          ),
+      ],
+    ),
+  );
+}
+
+class _FaceGrid extends StatelessWidget {
+  const _FaceGrid({
+    required this.face,
+    required this.stickers,
+    required this.flagged,
+    required this.edit,
+    this.compact = false,
+  });
+  final CubeFace face;
+  final List<CubeFace?> stickers;
+  final List<bool> flagged;
+  final _EditSticker? edit;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    spacing: 2,
+    children: [
+      Text(
+        compact ? face.letter : 'Mặt ${face.label.toLowerCase()}',
+        style: Theme.of(context).textTheme.labelMedium,
+      ),
+      for (var row = 0; row < 3; row++)
+        Row(
+          spacing: 2,
+          children: [
+            for (var col = 0; col < 3; col++)
+              Expanded(child: _tile(face.index * 9 + row * 3 + col)),
+          ],
+        ),
+    ],
+  );
+
+  Widget _tile(int index) {
+    final position = index % 9;
+    final color = stickers[index];
+    final needsCheck = flagged[index];
+    final name = color?.colorLabel.toLowerCase() ?? 'chưa có màu';
+    final label =
+        'Mặt ${face.label.toLowerCase()}, hàng ${position ~/ 3 + 1}, cột ${position % 3 + 1}, $name${needsCheck ? ', cần kiểm tra' : ''}';
+    final action = edit == null ? null : () => edit!(index, color);
+    return AspectRatio(
+      aspectRatio: 1,
+      child: Semantics(
+        label: label,
+        button: true,
+        enabled: edit != null,
+        onTap: action,
+        excludeSemantics: true,
+        child: Material(
+          color: color?.color ?? NeuroTheme.card,
+          shape: RoundedRectangleBorder(
+            side: BorderSide(
+              color: needsCheck ? NeuroTheme.ink : NeuroTheme.outline,
+              width: needsCheck ? 2 : 1,
+            ),
+            borderRadius: BorderRadius.circular(compact ? 3 : 6),
+          ),
+          child: InkWell(
+            onTap: action,
+            child: Center(
+              child: needsCheck
+                  ? const _CheckMark()
+                  : position == 4
+                  ? const _CenterMark()
+                  : null,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Swatch extends StatelessWidget {
+  const _Swatch({required this.color});
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 22,
+    height: 22,
+    decoration: BoxDecoration(
+      color: color,
+      shape: BoxShape.circle,
+      border: Border.all(color: NeuroTheme.outline),
+    ),
+  );
+}
+
+class _CheckMark extends StatelessWidget {
+  const _CheckMark();
+
+  @override
+  Widget build(BuildContext context) => const CircleAvatar(
+    radius: 7,
+    backgroundColor: NeuroTheme.ink,
+    child: Text('!', style: TextStyle(fontSize: 9, color: Colors.white)),
+  );
+}
+
+class _CenterMark extends StatelessWidget {
+  const _CenterMark();
+
+  @override
+  Widget build(BuildContext context) =>
+      const CircleAvatar(radius: 3, backgroundColor: NeuroTheme.ink);
+}
