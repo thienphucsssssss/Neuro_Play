@@ -100,6 +100,75 @@ abstract interface class MatchApi {
   Future<MatchSocket> openMatches(String token);
 }
 
+abstract interface class EloLeaderboardApi {
+  Future<EloLeaderboardPage> eloLeaderboard(String token, int page);
+}
+
+final class EloLeaderboardEntry {
+  const EloLeaderboardEntry({
+    required this.userId,
+    required this.displayName,
+    required this.rank,
+    required this.elo,
+    this.avatarUrl,
+  });
+
+  factory EloLeaderboardEntry.fromJson(Object? json) => switch (json) {
+    {
+      'userId': String userId,
+      'displayName': String displayName,
+      'avatarUrl': String? avatarUrl,
+      'rank': int rank,
+      'elo': int elo,
+    }
+        when rank > 0 =>
+      EloLeaderboardEntry(
+        userId: userId,
+        displayName: displayName,
+        avatarUrl: avatarUrl,
+        rank: rank,
+        elo: elo,
+      ),
+    _ => throw const FormatException('Invalid ELO ranking entry'),
+  };
+
+  final String userId;
+  final String displayName;
+  final String? avatarUrl;
+  final int rank;
+  final int elo;
+}
+
+final class EloLeaderboardPage {
+  const EloLeaderboardPage({
+    required this.entries,
+    required this.me,
+    required this.nextPage,
+  });
+
+  factory EloLeaderboardPage.fromJson(Map<String, dynamic> json) =>
+      switch (json) {
+        {
+          'entries': List<dynamic> entries,
+          'me': final me,
+          'nextPage': int? nextPage,
+        }
+            when nextPage == null || nextPage > 1 =>
+          EloLeaderboardPage(
+            entries: List.unmodifiable(
+              entries.map(EloLeaderboardEntry.fromJson),
+            ),
+            me: me == null ? null : EloLeaderboardEntry.fromJson(me),
+            nextPage: nextPage,
+          ),
+        _ => throw const FormatException('Invalid ELO leaderboard'),
+      };
+
+  final List<EloLeaderboardEntry> entries;
+  final EloLeaderboardEntry? me;
+  final int? nextPage;
+}
+
 abstract interface class MatchSocket {
   Stream<MatchSnapshot> get updates;
   bool get connected;

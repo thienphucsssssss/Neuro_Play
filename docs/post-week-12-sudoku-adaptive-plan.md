@@ -28,8 +28,13 @@
 3. **Flutter.** Mở rộng `sudoku_api.dart`, `api_client.dart`, `sudoku_screen.dart`. Dùng màn đã chọn phía trên. Lấy lại mức khi mở màn chọn sau ván và chỉ nhận kết quả của phiên đăng nhập đang hiển thị. Khi API lỗi hoặc chậm, ba nút chọn mức vẫn dùng được. Dùng test widget cho tài khoản mới, nút đề xuất mở đúng mức, chọn tay khi API lỗi và thoát màn lúc đang tải.
 4. **Nghiệm thu.** Chạy `npm.cmd test`, `npm.cmd run build`, `npm.cmd run test:auth`, `dart analyze` và `flutter test`. Trên Android, so đề xuất ở tài khoản mới với tài khoản có lịch sử thử, chơi bằng mức đề xuất và mức tự chọn rồi đối chiếu độ khó lưu trong MySQL.
 
+## Kết quả kiểm thử
+
+- Trên giả lập Android API 36, tài khoản chưa có điểm chơi đơn nhận mức Dễ và mở ván qua nút đề xuất. Tài khoản có ba ván Dễ hoàn tất không lỗi nhận mức Vừa và mở ván Khó khi chọn thủ công. Ba ván hoàn tất và độ khó của hai ván mở qua ứng dụng khớp với MySQL.
+- AI Coach đã qua kiểm thử cấu hình mặc định GroqCloud bằng phản hồi mô phỏng và hiển thị gợi ý dự phòng trên Android. Lần chạy này chưa có khóa để kiểm thử cuộc gọi GroqCloud thật.
+
 ## Phần nghiệm thu AI Coach và camera đã có
 
-- GroqCloud dùng được với API Chat Completions hiện tại. Cấu hình máy chủ trong `server/.env` bằng `COACH_LLM_URL=https://api.groq.com/openai/v1/chat/completions`, `COACH_LLM_MODEL=openai/gpt-oss-20b` và `COACH_LLM_KEY` lấy từ GroqCloud. Giữ khóa ở máy chủ và khởi động lại API sau khi cấu hình. [Tương thích API Groq](https://console.groq.com/docs/openai) · [GPT OSS 20B](https://console.groq.com/docs/model/openai/gpt-oss-20b)
+- Thêm `COACH_LLM_KEY` từ GroqCloud vào `server/.env` và khởi động lại API. Máy chủ mặc định dùng `https://api.groq.com/openai/v1/chat/completions` và model `openai/gpt-oss-20b`. Có thể đặt `COACH_LLM_URL` và `COACH_LLM_MODEL` để ghi đè cấu hình. [Tương thích API Groq](https://console.groq.com/docs/openai) · [GPT OSS 20B](https://console.groq.com/docs/model/openai/gpt-oss-20b)
 - Khi có khóa tại máy, thử một ván Sudoku với gợi ý hợp lệ, xác nhận server trả `source=ai` và thử lại khi dịch vụ lỗi để xác nhận đường dự phòng. Model hiện chỉ chọn một trong hai cách diễn giải tiếng Việt đã duyệt. Độ khó thích ứng dùng quy tắc độc lập với dịch vụ này.
 - Khi có Android thật, chạy lại các ca chụp đề giấy Sudoku và quét khối Rubik thật theo [checklist Tuần 12](week-12-submission-plan.md) và [tài liệu quét Rubik](rubik-scan-solve.md).

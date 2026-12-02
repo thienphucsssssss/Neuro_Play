@@ -846,7 +846,7 @@ test('ranked Caro plays server turns for all levels, preserves outcomes, and ran
   assert.equal(withoutWins.me, null);
 });
 
-async function seedSudokuScore(userId, difficulty, finishedAt, score, durationSec) {
+async function seedSudokuScore(userId, difficulty, finishedAt, score, durationSec, mistakes = 0) {
   const [session] = await pool.execute(
     `INSERT INTO game_sessions (user_id, game_id, difficulty, started_at, finished_at, status)
      SELECT CAST(? AS UNSIGNED), id, ?, FROM_UNIXTIME(?) - INTERVAL 1 MINUTE, FROM_UNIXTIME(?), 'completed'
@@ -855,10 +855,29 @@ async function seedSudokuScore(userId, difficulty, finishedAt, score, durationSe
   );
   await pool.execute(
     `INSERT INTO scores (session_id, user_id, game_id, difficulty, score, duration_sec, mistakes, created_at)
-     SELECT id, user_id, game_id, difficulty, ?, ?, 0, finished_at FROM game_sessions WHERE id = CAST(? AS UNSIGNED)`,
-    [score, durationSec, String(session.insertId)],
+     SELECT id, user_id, game_id, difficulty, ?, ?, ?, finished_at FROM game_sessions WHERE id = CAST(? AS UNSIGNED)`,
+    [score, durationSec, mistakes, String(session.insertId)],
   );
 }
+
+test('Sudoku recommendation reads only recent completed scores for the signed-in player', async (context) => {
+  const { request } = await startApi(context);
+  const first = await rankedPlayer(context, request);
+  const newcomer = await rankedPlayer(context, request);
+  const path = '/api/games/sudoku/recommendation';
+  await sudokuError(await request(path), 401);
+  const done = Date.now() - 1000;
+  await seedSudokuScore(newcomer.user.id, 'hard', done - 31 * 86400000, 10, 900);
+  for (let i = 0; i < 3; i++) await seedSudokuScore(first.user.id, 'easy', done - i * 1000, 10, 360, 1);
+  await rankedNew(first.call, 'sudoku', { difficulty: 'hard' });
+  const suggested = await first.call(path);
+  assert.equal(suggested.status, 200);
+  assert.equal(suggested.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await suggested.json(), { difficulty: 'medium', sampleCount: 3, reason: 'raise' });
+  assert.deepEqual(await (await newcomer.call(path)).json(), { difficulty: 'easy', sampleCount: 0, reason: 'new_player' });
+  await seedSudokuScore(first.user.id, 'hard', done + 250, 10, 600);
+  assert.deepEqual(await (await first.call(path)).json(), { difficulty: 'hard', sampleCount: 1, reason: 'learning' });
+});
 
 test('leaderboard ranks one best legacy Sudoku score per player and returns your rank outside page one', async (context) => {
   const { request } = await startApi(context);

@@ -89,9 +89,14 @@ export function makeSudokuCoach(choose?: ChooseExplanation) {
   };
 }
 
+const groqEndpoint = 'https://api.groq.com/openai/v1/chat/completions';
+const groqModel = 'openai/gpt-oss-20b';
+
 export function coachFromEnvironment(env = process.env): ReturnType<typeof makeSudokuCoach> {
-  const { COACH_LLM_URL: url, COACH_LLM_KEY: key, COACH_LLM_MODEL: model } = env;
-  if (!url || !key || !model) return makeSudokuCoach();
+  const key = env.COACH_LLM_KEY?.trim();
+  const url = env.COACH_LLM_URL?.trim() || groqEndpoint;
+  const model = env.COACH_LLM_MODEL?.trim() || (url === groqEndpoint ? groqModel : undefined);
+  if (!key || !model) return makeSudokuCoach();
   const endpoint = URL.parse(url);
   if (!endpoint || endpoint.username || endpoint.password ||
       (endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && endpoint.hostname === '127.0.0.1'))) {

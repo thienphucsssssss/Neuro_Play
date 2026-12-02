@@ -5,6 +5,7 @@ import type { UserProfile } from '../auth/live-session.ts';
 import { handleRankedError } from '../ranked/router.ts';
 import { isDifficulty, isScoreGame } from '../ranked/rules.ts';
 import { leaderboard, scoreHistory } from './query.ts';
+import { eloLeaderboard } from './elo-query.ts';
 
 function pageOf(value: unknown) {
   if (value === undefined) return 1;
@@ -23,6 +24,13 @@ const invalid = { error: 'Bộ lọc điểm không hợp lệ.' };
 
 export function createScoresRouter(pool: Pool, authenticate: RequestHandler) {
   const router = express.Router();
+  router.get('/leaderboard/elo', noStore(), authenticate, async (request, response) => {
+    const page = pageOf(request.query.page);
+    if (page === null) return response.status(400).json(invalid);
+    const user: UserProfile = response.locals.user;
+    return response.json(await eloLeaderboard(pool, user.id, page));
+  });
+
   router.get('/leaderboard', noStore(), authenticate, async (request, response) => {
     const { game, difficulty, period, page, asOf } = request.query;
     const number = pageOf(page);

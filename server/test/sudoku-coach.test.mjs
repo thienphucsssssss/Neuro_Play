@@ -59,6 +59,19 @@ test('provider receives only vetted options and selects one over HTTP', async (c
   assert.equal(result.explanation, request.choices[1]);
 });
 
+test('a key alone selects GroqCloud and the default Coach model', async (context) => {
+  let request;
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    request = { url: String(url), headers: options.headers, payload: JSON.parse(options.body) };
+    return Response.json({ choices: [{ message: { content: '{"choice":0}' } }] });
+  });
+  const coach = coachFromEnvironment({ COACH_LLM_KEY: 'mock-key', COACH_LLM_URL: '', COACH_LLM_MODEL: '' });
+  assert.equal((await coach.explain(board, hint)).source, 'ai');
+  assert.equal(request.url, 'https://api.groq.com/openai/v1/chat/completions');
+  assert.equal(request.headers.Authorization, 'Bearer mock-key');
+  assert.equal(request.payload.model, 'openai/gpt-oss-20b');
+});
+
 test('falls back if the provider stalls', { timeout: 10000 }, async (context) => {
   const app = express();
   app.post('/coach', (_request, response) => {

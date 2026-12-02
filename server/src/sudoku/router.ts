@@ -7,6 +7,7 @@ import { generateSudoku, isSudokuDifficulty, newSudokuSeed, SudokuGenerationExha
 import type { SudokuDifficulty } from './generator.ts';
 import { applySudokuMove, startSudoku, submitSudoku, sudokuCoachBoard, SudokuRequestError } from './store.ts';
 import { makeSudokuCoach, validateCoachStep } from './coach.ts';
+import { sudokuRecommendation } from './recommendation.ts';
 
 const invalidInput = { error: 'Dữ liệu Sudoku không hợp lệ.' };
 const retryLater = { error: 'Chưa thể tạo đề Sudoku. Vui lòng thử lại.' };
@@ -37,6 +38,11 @@ export function createSudokuRouter(
   router.use((_request, response, next) => {
     response.set('Cache-Control', 'no-store');
     next();
+  });
+
+  router.get('/recommendation', authenticate, async (_request, response) => {
+    const user: UserProfile = response.locals.user;
+    return response.json(await sudokuRecommendation(pool, user.id));
   });
 
   router.post('/new', authenticate, json, async (request, response) => {

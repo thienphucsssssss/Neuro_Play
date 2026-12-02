@@ -48,6 +48,8 @@ class _SudokuScreenState extends State<SudokuScreen> {
   SudokuResult? _handledResult;
   PracticeProgress? _practice;
   DateTime? _completedAt;
+  Future<SudokuRecommendation?>? _recommendation;
+  CancelToken? _recommendationRequest;
 
   @override
   void initState() {
@@ -57,6 +59,41 @@ class _SudokuScreenState extends State<SudokuScreen> {
       ..addListener(_captureResult);
     if (widget.initialDifficulty case final difficulty?) {
       unawaited(_game.start(difficulty));
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _game.phase == SudokuPhase.choosing) {
+          setState(_refreshRecommendation);
+        }
+      });
+    }
+  }
+
+  void _refreshRecommendation() {
+    final api = widget.api;
+    if (api is SudokuRecommendationApi) {
+      _recommendationRequest?.cancel();
+      final cancel = CancelToken();
+      _recommendationRequest = cancel;
+      _recommendation = _fetchRecommendation(
+        api as SudokuRecommendationApi,
+        cancel,
+      );
+    }
+  }
+
+  Future<SudokuRecommendation?> _fetchRecommendation(
+    SudokuRecommendationApi api,
+    CancelToken cancel,
+  ) async {
+    final deadline = Timer(const Duration(seconds: 2), cancel.cancel);
+    try {
+      return await widget.authorize(
+        (token) => api.sudokuRecommendation(token, cancel),
+      );
+    } on Exception {
+      return null;
+    } finally {
+      deadline.cancel();
     }
   }
 
@@ -73,6 +110,7 @@ class _SudokuScreenState extends State<SudokuScreen> {
   @override
   void dispose() {
     _coachRequest?.cancel();
+    _recommendationRequest?.cancel();
     _game.dispose();
     _scroll.dispose();
     super.dispose();
@@ -103,11 +141,20 @@ class _SudokuScreenState extends State<SudokuScreen> {
       _confirmingExit = false;
       if (leave != true) return;
     }
-    if (mounted) Navigator.of(context).pop();
+    if (mounted) {
+      _recommendationRequest?.cancel();
+      Navigator.of(context).pop();
+    }
+  }
+
+  Future<void> _playDifficulty(SudokuDifficulty difficulty) {
+    _recommendationRequest?.cancel();
+    return _game.start(difficulty);
   }
 
   void _chooseAgain() {
     _clearHint();
+    _refreshRecommendation();
     _game.chooseAgain();
   }
 
@@ -283,9 +330,30 @@ class _SudokuScreenState extends State<SudokuScreen> {
       Text('Chọn độ khó', style: Theme.of(context).textTheme.headlineMedium),
       const Text('Suy luận logic · Tìm số bằng cách loại trừ'),
       const SizedBox(height: 16),
+      if (_recommendation case final request?)
+        FutureBuilder<SudokuRecommendation?>(
+          future: request,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done) {
+              return const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: Text('Đang xem lịch sử Sudoku…'),
+              );
+            }
+            final suggested = snapshot.data;
+            if (suggested == null) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: _RecommendationCard(
+                recommendation: suggested,
+                onPlay: () => _playDifficulty(suggested.difficulty),
+              ),
+            );
+          },
+        ),
       for (final difficulty in SudokuDifficulty.values) ...[
         OutlinedButton(
-          onPressed: () => _game.start(difficulty),
+          onPressed: () => _playDifficulty(difficulty),
           child: Text(difficulty.label),
         ),
         const SizedBox(height: 8),
@@ -468,6 +536,80 @@ class _SudokuScreenState extends State<SudokuScreen> {
 }
 
 String _position(int index) => 'Hàng ${index ~/ 9 + 1}, cột ${index % 9 + 1}';
+
+class _RecommendationCard extends StatelessWidget {
+  const _RecommendationCard({
+    required this.recommendation,
+    required this.onPlay,
+  });
+
+  final SudokuRecommendation recommendation;
+  final VoidCallback onPlay;
+
+  @override
+  Widget build(BuildContext context) {
+    final type = Theme.of(context).textTheme;
+    final previousDifficulty = switch ((
+      recommendation.reason,
+      recommendation.difficulty,
+    )) {
+      (SudokuRecommendationReason.raise, SudokuDifficulty.medium) =>
+        SudokuDifficulty.easy,
+      (SudokuRecommendationReason.raise, SudokuDifficulty.hard) =>
+        SudokuDifficulty.medium,
+      (SudokuRecommendationReason.lower, SudokuDifficulty.easy) =>
+        SudokuDifficulty.medium,
+      (SudokuRecommendationReason.lower, SudokuDifficulty.medium) =>
+        SudokuDifficulty.hard,
+      (SudokuRecommendationReason.newPlayer, _) => null,
+      (_, final difficulty) => difficulty,
+    };
+    final reason = switch (recommendation.reason) {
+      SudokuRecommendationReason.newPlayer =>
+        'Bắt đầu ở mức Dễ để làm quen với bàn.',
+      SudokuRecommendationReason.learning =>
+        'Giữ mức hiện tại trong khi thu thập thêm kết quả.',
+      SudokuRecommendationReason.raise =>
+        'Bạn giải nhanh và ít lỗi trong các ván gần đây.',
+      SudokuRecommendationReason.lower =>
+        'Thử mức nhẹ hơn để luyện cách loại trừ.',
+      SudokuRecommendationReason.steady =>
+        'Giữ mức này dựa trên ${recommendation.sampleCount} ván gần đây.',
+    };
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: NeuroTheme.sudokuFill,
+        borderRadius: BorderRadius.circular(NeuroTheme.cardRadius),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
+          children: [
+            Semantics(
+              header: true,
+              child: Text(
+                'Mức đề xuất: ${recommendation.difficulty.label}',
+                style: type.titleMedium,
+              ),
+            ),
+            if (previousDifficulty != null)
+              Text(
+                'Mức vừa chơi: ${previousDifficulty.label}',
+                style: type.labelLarge,
+              ),
+            Text(reason, style: type.bodyMedium),
+            FilledButton(
+              onPressed: onPlay,
+              child: const Text('Chơi mức đề xuất'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 int? _lastCorrect(SudokuGame game, SudokuBoard board) {
   final index = game.lastCorrectIndex;

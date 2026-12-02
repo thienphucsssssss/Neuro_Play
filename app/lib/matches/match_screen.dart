@@ -9,6 +9,7 @@ import '../sudoku/sudoku_grid.dart';
 import '../sudoku/sudoku_keypad.dart';
 import '../sudoku/sudoku_puzzle.dart';
 import 'elo_badge.dart';
+import 'elo_leaderboard_screen.dart';
 import 'match_api.dart';
 import 'match_controller.dart';
 
@@ -96,6 +97,19 @@ class _MatchScreenState extends State<MatchScreen> {
         const _Notice(Icons.cloud_off_outlined, 'Đang kết nối thách đấu…'),
       if (_refreshError ?? controller.message case final message?)
         _Notice(Icons.info_outline, message),
+      if (controller.api case final EloLeaderboardApi api) ...[
+        OutlinedButton.icon(
+          onPressed: () => Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) =>
+                  EloLeaderboardScreen(api: api, auth: controller.auth),
+            ),
+          ),
+          icon: const Icon(Icons.leaderboard_outlined),
+          label: const Text('Bảng ELO'),
+        ),
+        const SizedBox(height: 12),
+      ],
       if (controller.invitations.isNotEmpty) ...[
         Text('Lời mời', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 8),

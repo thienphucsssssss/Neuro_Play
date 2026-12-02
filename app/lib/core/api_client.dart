@@ -16,10 +16,12 @@ class ApiClient
     implements
         AuthApi,
         SudokuApi,
+        SudokuRecommendationApi,
         SudokuCoachApi,
         CompetitionApi,
         CubeSolveApi,
         MatchApi,
+        EloLeaderboardApi,
         ChatApi {
   final _http = Dio(
     BaseOptions(
@@ -265,11 +267,13 @@ class ApiClient
     T Function(Map<String, dynamic>) decode, {
     Map<String, Object>? body,
     Map<String, Object>? query,
+    CancelToken? cancel,
   }) => _request(() async {
     final response = await _http.request<Map<String, dynamic>>(
       path,
       data: body,
       queryParameters: query,
+      cancelToken: cancel,
       options: Options(
         method: body == null ? 'GET' : 'POST',
         headers: {'Authorization': 'Bearer $token'},
@@ -281,6 +285,26 @@ class ApiClient
     }
     return decode(data);
   });
+
+  @override
+  Future<EloLeaderboardPage> eloLeaderboard(String token, int page) =>
+      _authorizedJson(
+        '/api/leaderboard/elo',
+        token,
+        EloLeaderboardPage.fromJson,
+        query: {'page': page},
+      );
+
+  @override
+  Future<SudokuRecommendation> sudokuRecommendation(
+    String accessToken,
+    CancelToken cancel,
+  ) => _authorizedJson(
+    '/api/games/sudoku/recommendation',
+    accessToken,
+    SudokuRecommendation.fromJson,
+    cancel: cancel,
+  );
 
   @override
   Future<SudokuPuzzle> newSudoku(

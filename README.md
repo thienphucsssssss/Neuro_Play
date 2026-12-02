@@ -40,7 +40,7 @@ Mở **Tin nhắn** trên thanh Trang chủ và chọn **Tin nhắn mới** đ�
 
 Trong bàn Sudoku chơi đơn, chọn **AI Coach** để xem bước suy luận dưới lưới. Dùng **Xem số** để xem số của một bước chắc chắn. Từ màn chọn độ khó, chọn **Quét đề Sudoku** để chụp hoặc chọn ảnh đề in 9×9, căn vùng cắt rồi sửa những ô cần kiểm tra. **Xem lời giải** chỉ mở khi đề có đúng một nghiệm. Ảnh được xử lý trên Android và đề chụp không ghi điểm. [Kế hoạch Tuần 11](docs/week-11-ai-coach-sudoku-ocr-plan.md)
 
-Để bật diễn giải AI, cấu hình `COACH_LLM_URL` (endpoint Chat Completions), `COACH_LLM_MODEL` và `COACH_LLM_KEY` trong `server/.env`. Máy chủ gửi kỹ thuật và hai lựa chọn diễn giải tiếng Việt đã kiểm tra để mô hình chọn. Gợi ý dự phòng trên thiết bị dùng được khi chưa cấu hình dịch vụ hoặc mất kết nối.
+Để bật diễn giải AI qua GroqCloud, thêm `COACH_LLM_KEY` vào `server/.env` rồi khởi động lại Node.js. Mặc định máy chủ dùng endpoint Chat Completions của GroqCloud với `openai/gpt-oss-20b`. Có thể đặt `COACH_LLM_MODEL` để đổi model hoặc cấu hình cả `COACH_LLM_URL` và `COACH_LLM_MODEL` cho một endpoint khác. Máy chủ gửi kỹ thuật và hai lựa chọn diễn giải tiếng Việt đã kiểm tra để mô hình chọn. Gợi ý dự phòng vẫn dùng được khi thiếu khóa hoặc dịch vụ gặp lỗi.
 
 ## MySQL
 

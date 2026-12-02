@@ -22,3 +22,8 @@
 2. **API.** Thêm `GET /api/leaderboard/elo?page=1` vào `server/src/scores/router.ts`. Phản hồi `{ entries, me, nextPage }`. Mỗi hàng gồm `userId`, `displayName`, `avatarUrl`, `rank`, `elo`. `me` là `null` khi chưa có hạng. Kiểm thử JWT, tham số trang sai và thứ hạng đổi sau chốt trận. Tái sử dụng schema hiện có và giữ API điểm cũ tương thích.
 3. **Flutter.** Thêm màn ELO ở `app/lib/matches/elo_leaderboard_screen.dart`, mô hình và lời gọi trong `app/lib/matches/match_api.dart`, `app/lib/core/api_client.dart`. Mở màn từ sảnh `match_screen.dart`. Dùng `ScorePaging` và `EloBadge`, hiển thị đủ trạng thái tải, rỗng, lỗi và làm mới. Kiểm thử nhãn hạng/ELO cho TalkBack, mục hạng cá nhân ngoài trang đầu và hành vi mở bảng từ Sudoku.
 4. **Nghiệm thu.** Chạy test Node.js, `test:auth`, `test:matches`, `dart analyze` và `flutter test`. Chơi một trận thực tế với hai tài khoản Android, làm mới bảng và đối chiếu hạng/ELO với `users.elo` và `match_results` trong MySQL.
+
+## Kết quả kiểm thử
+
+- Trên giả lập Android API 36, tài khoản mới thấy ELO 1.000 và trạng thái chưa có hạng. Hai tài khoản dùng cùng đề trong trận thử. Khi một người bỏ cuộc, bảng cập nhật thành hạng 1 với 1.016 và hạng 2 với 984. Kết quả, điểm và hạng khớp với MySQL.
+- Trận chạy giữa ứng dụng trên một giả lập và một client Socket.IO dùng cùng API. Giả lập thứ hai báo lỗi System UI trong lúc đăng nhập.
