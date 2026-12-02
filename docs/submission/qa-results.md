@@ -22,6 +22,7 @@
 
 - **Trang chủ và Sudoku.** CTA thử thách mở trực tiếp Sudoku mức Vừa. AI Coach tô ô và hiển thị gợi ý tiếng Việt trên thiết bị. Ván thử lưu 76 điểm, 06:52, 12 lỗi. Ảnh màn Kết quả, API lịch sử điểm và truy vấn trực tiếp MySQL khớp cả ba giá trị. Bảng xếp hạng Sudoku mức Vừa hiển thị 76 điểm ở hạng của tài khoản thử. Sai số nhập trong lượt thử được sửa trước khi nộp.
 - **Bố cục.** Sau khi cài APK cuối, giả lập mở được ván từ nút có nhãn trợ năng theo ngữ cảnh khi xoay ngang và tăng cỡ chữ hệ thống lên 145%.
+- **Mất kết nối và vòng đời.** Sau khi ngắt ADB reverse tới API, AI Coach vẫn giải thích trên thiết bị và mở được số gợi ý. Đưa app xuống nền rồi mở lại vẫn thấy ván Sudoku đang chơi. Cổng ADB được thiết lập lại khi kết thúc ca thử.
 - **Rubik, Xếp hình và Caro.** Mở thực hành Rubik, xin gợi ý và phát lời giải 3D đến trạng thái **Đã giải khối**. Mở bàn Xếp hình 3×3 và bàn Caro mức Dễ trên APK demo.
 - **OCR.** Ca dùng ảnh đề chuẩn trên Android nhận đúng 45/47 chữ số, hai ô còn lại cần xem lại và không có chữ số sai được điền tự động. Ca Tuần 11 đã điền lại ba ô của một lượt nhận diện khác rồi đối chiếu 81/81 ô ở lời giải.
 - **Thách đấu.** Hai tài khoản cùng mở một đề với cùng thời điểm bắt đầu. Ca bỏ cuộc cập nhật ELO từ 1000/1000 sang 1016/984. Giá trị API trùng bản ghi `match_results` của MySQL.
