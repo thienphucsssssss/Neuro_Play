@@ -5,6 +5,7 @@ import { createAuthRouter } from './auth/router.ts';
 import { createTokens } from './auth/tokens.ts';
 import type { JwtSecrets } from './config/env.ts';
 import { createSudokuRouter } from './sudoku/router.ts';
+import type { makeSudokuCoach } from './sudoku/coach.ts';
 import { createRankedRouter } from './ranked/router.ts';
 import { createScoresRouter } from './scores/router.ts';
 import { createRubikRouter } from './rubik/router.ts';
@@ -21,6 +22,7 @@ interface AuthOptions {
   solveCube?: SolveCube;
   matches?: MatchStore;
   chat?: ChatStore;
+  coach?: ReturnType<typeof makeSudokuCoach>;
 }
 
 export function createApp(auth?: AuthOptions) {
@@ -34,7 +36,7 @@ export function createApp(auth?: AuthOptions) {
     const tokens = createTokens(auth.jwtSecrets, auth.accessTokenTtlSeconds);
     const authenticate = requireLiveSession(auth.pool, tokens);
     app.use('/api/auth', createAuthRouter(auth.pool, tokens, authenticate));
-    app.use('/api/games/sudoku', createSudokuRouter(auth.pool, authenticate));
+    app.use('/api/games/sudoku', createSudokuRouter(auth.pool, authenticate, undefined, auth.coach));
     app.use('/api/games/puzzle', createRankedRouter(auth.pool, authenticate, 'puzzle'));
     app.use('/api/games/caro', createRankedRouter(auth.pool, authenticate, 'caro'));
     if (auth.solveCube) app.use('/api/games/rubik', createRubikRouter(authenticate, auth.solveCube));

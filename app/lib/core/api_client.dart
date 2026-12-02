@@ -9,12 +9,14 @@ import '../matches/match_api.dart';
 import '../matches/match_socket.dart';
 import '../scores/competition_api.dart';
 import '../sudoku/sudoku_api.dart';
+import '../sudoku/sudoku_coach.dart';
 import '../sudoku/sudoku_puzzle.dart';
 
 class ApiClient
     implements
         AuthApi,
         SudokuApi,
+        SudokuCoachApi,
         CompetitionApi,
         CubeSolveApi,
         MatchApi,
@@ -29,6 +31,32 @@ class ApiClient
       receiveTimeout: const Duration(seconds: 5),
     ),
   );
+
+  @override
+  Future<CoachExplanation> explainSudoku(
+    String token,
+    String sessionId,
+    SudokuHint hint,
+    CancelToken cancel,
+  ) => _request(() async {
+    final response = await _http.post<Map<String, dynamic>>(
+      '/api/games/sudoku/coach',
+      data: {'sessionId': sessionId, ...hint.toJson()},
+      options: Options(
+        headers: {'Authorization': 'Bearer $token'},
+        receiveTimeout: const Duration(seconds: 6),
+      ),
+      cancelToken: cancel,
+    );
+    if (response.data
+        case {'source': final String source, 'explanation': final String text}
+        when (source == 'ai' || source == 'local') &&
+            text.isNotEmpty &&
+            text.length <= 400) {
+      return (text: text, fromAi: source == 'ai');
+    }
+    throw const FormatException('Invalid Sudoku coach response');
+  });
 
   @override
   Future<ChatInbox> inbox(String token, {String? cursor}) => _authorizedJson(

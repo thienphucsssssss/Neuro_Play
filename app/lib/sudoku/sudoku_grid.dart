@@ -9,6 +9,8 @@ class SudokuGrid extends StatelessWidget {
     required this.onSelect,
     this.hint,
     this.lastCorrect,
+    this.evidence = const {},
+    this.review = const {},
     this.enlarged = false,
     super.key,
   });
@@ -17,6 +19,8 @@ class SudokuGrid extends StatelessWidget {
   final ValueChanged<int>? onSelect;
   final int? hint;
   final int? lastCorrect;
+  final Set<int> evidence;
+  final Set<int> review;
   final bool enlarged;
 
   @override
@@ -37,6 +41,8 @@ class SudokuGrid extends StatelessWidget {
           index: index,
           hinted: hint == index,
           correct: lastCorrect == index,
+          evidence: evidence.contains(index),
+          review: review.contains(index),
           compact: constraints.maxWidth < 400,
           enlarged: enlarged,
           onSelect: onSelect == null ? null : () => onSelect!(index),
@@ -53,6 +59,8 @@ class _SudokuCell extends StatefulWidget {
     required this.index,
     required this.hinted,
     required this.correct,
+    required this.evidence,
+    required this.review,
     required this.compact,
     required this.enlarged,
     required this.onSelect,
@@ -62,6 +70,8 @@ class _SudokuCell extends StatefulWidget {
   final int index;
   final bool hinted;
   final bool correct;
+  final bool evidence;
+  final bool review;
   final bool compact;
   final bool enlarged;
   final VoidCallback? onSelect;
@@ -104,6 +114,8 @@ class _SudokuCellState extends State<_SudokuCell> {
       if (wrong) 'sai',
       if (conflict) 'trùng số',
       if (widget.hinted) 'gợi ý 1',
+      if (widget.evidence) 'dữ kiện gợi ý',
+      if (widget.review) 'cần kiểm tra từ ảnh',
       if (widget.correct && !isError) 'đã điền đúng',
       if (noteDigits.isNotEmpty) 'ghi chú ${noteDigits.join(', ')}',
     ].join(', ');
@@ -139,9 +151,19 @@ class _SudokuCellState extends State<_SudokuCell> {
         NeuroTheme.ink,
         NeuroTheme.select,
       ),
+      _ when widget.evidence || widget.review => (
+        NeuroTheme.sudokuFill,
+        NeuroTheme.sudoku,
+        NeuroTheme.select,
+      ),
       _ => (NeuroTheme.board, NeuroTheme.ink, NeuroTheme.select),
     };
-    final hasFeedback = isError || widget.hinted || widget.correct;
+    final hasFeedback =
+        isError ||
+        widget.hinted ||
+        widget.correct ||
+        widget.review ||
+        widget.evidence;
     const strong = BorderSide(color: NeuroTheme.group, width: 2);
     const light = BorderSide(color: NeuroTheme.grid);
     final chosen = board.selected;
@@ -224,6 +246,10 @@ class _SudokuCellState extends State<_SudokuCell> {
                                 ? '!'
                                 : widget.hinted
                                 ? '1'
+                                : widget.review
+                                ? '?'
+                                : widget.evidence
+                                ? '•'
                                 : '✓',
                             textScaler: TextScaler.noScaling,
                             style: TextStyle(

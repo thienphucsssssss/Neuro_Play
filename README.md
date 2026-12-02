@@ -38,6 +38,10 @@ Vào **Trang chủ → Sudoku → Thách đấu 1 đấu 1** để mời theo t�
 
 Mở **Tin nhắn** trên thanh Trang chủ và chọn **Tin nhắn mới** để nhập tên tài khoản đối phương. Hộp thư hiện tin gần nhất, trạng thái online, giờ gửi và số tin chưa đọc. Mở cuộc trò chuyện để đọc tin. Nếu mất phản hồi khi gửi, dùng **Thử lại** trên tin đang chờ. [Kế hoạch Tuần 10](docs/week-10-realtime-chat-plan.md)
 
+Trong bàn Sudoku chơi đơn, chọn **AI Coach** để xem bước suy luận dưới lưới. Dùng **Xem số** để xem số của một bước chắc chắn. Từ màn chọn độ khó, chọn **Quét đề Sudoku** để chụp hoặc chọn ảnh đề in 9×9, căn vùng cắt rồi sửa những ô cần kiểm tra. **Xem lời giải** chỉ mở khi đề có đúng một nghiệm. Ảnh được xử lý trên Android và đề chụp không ghi điểm. [Kế hoạch Tuần 11](docs/week-11-ai-coach-sudoku-ocr-plan.md)
+
+Để bật diễn giải AI, cấu hình `COACH_LLM_URL` (endpoint Chat Completions), `COACH_LLM_MODEL` và `COACH_LLM_KEY` trong `server/.env`. Máy chủ gửi kỹ thuật và hai lựa chọn diễn giải tiếng Việt đã kiểm tra để mô hình chọn. Gợi ý dự phòng trên thiết bị dùng được khi chưa cấu hình dịch vụ hoặc mất kết nối.
+
 ## MySQL
 
 Mở MySQL client bằng tài khoản quản trị tại thư mục dự án. Tạo database `game_tri_tue` rồi nạp schema.

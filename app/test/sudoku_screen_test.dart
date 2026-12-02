@@ -136,9 +136,10 @@ void main() {
       final cell = find.byKey(ValueKey('sudoku-cell-$blank'));
       await tester.tap(cell);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Gợi ý'));
+      await tester.tap(find.text('AI Coach'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Hàng 1, cột ${blank + 1} còn'), findsWidgets);
+      expect(find.text('Gợi ý trên thiết bị'), findsOneWidget);
+      expect(find.textContaining('Đối chiếu'), findsWidgets);
 
       await tester.ensureVisible(find.text('Phóng to'));
       await tester.tap(find.text('Phóng to'));
@@ -148,6 +149,9 @@ void main() {
       await tester.tap(find.byTooltip('Đóng'));
       await tester.pumpAndSettle();
 
+      await tester.ensureVisible(cell);
+      await tester.tap(cell);
+      await tester.pumpAndSettle();
       final digit = find.byKey(ValueKey('sudoku-digit-${solvedSudoku[blank]}'));
       await tester.ensureVisible(digit);
       await tester.tap(digit);

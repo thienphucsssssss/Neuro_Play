@@ -55,6 +55,8 @@ final class SudokuGame extends ChangeNotifier {
   }
 
   int get mistakes => _mistakes;
+  String? get sessionId => _puzzle?.sessionId;
+  int get boardRevision => _nextMoveNo - 1;
   int? get lastCorrectIndex => _lastCorrectIndex;
   bool get hasPendingMove => _pendingMove != null;
   bool get sendingMove => _sendingMove;

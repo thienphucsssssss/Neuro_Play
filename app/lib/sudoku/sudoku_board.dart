@@ -26,7 +26,7 @@ final class SudokuBoard {
       return const [];
     }
     final used = {
-      for (final unit in _units)
+      for (final unit in units)
         if (unit.contains(index))
           for (final peer in unit)
             if (peer != index && !isWrong(peer)) _values[peer],
@@ -109,21 +109,23 @@ final class SudokuBoard {
     _updateConflicts();
   }
 
-  static final _units = [
+  static final units = List<List<int>>.unmodifiable([
     for (var row = 0; row < 9; row++)
-      List.generate(9, (column) => row * 9 + column),
+      List<int>.unmodifiable(List.generate(9, (column) => row * 9 + column)),
     for (var column = 0; column < 9; column++)
-      List.generate(9, (row) => row * 9 + column),
+      List<int>.unmodifiable(List.generate(9, (row) => row * 9 + column)),
     for (var box = 0; box < 9; box++)
-      List.generate(
-        9,
-        (cell) => (box ~/ 3 * 3 + cell ~/ 3) * 9 + box % 3 * 3 + cell % 3,
+      List<int>.unmodifiable(
+        List.generate(
+          9,
+          (cell) => (box ~/ 3 * 3 + cell ~/ 3) * 9 + box % 3 * 3 + cell % 3,
+        ),
       ),
-  ];
+  ]);
 
   void _updateConflicts() {
     final conflicts = <int>{};
-    for (final unit in _units) {
+    for (final unit in units) {
       final positions = List<int?>.filled(10, null);
       for (final index in unit) {
         final value = _values[index];
