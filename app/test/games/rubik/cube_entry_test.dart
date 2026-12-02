@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_tri_tue/auth/auth_models.dart';
 import 'package:game_tri_tue/games/rubik/color_scan.dart';
@@ -9,9 +10,16 @@ void main() {
   testWidgets('manual entry starts empty and counts a color change live', (
     tester,
   ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     await tester.pumpWidget(
-      MaterialApp(home: CubeEntryScreen(solve: (_, _) async {})),
+      MaterialApp(home: CubeEntryScreen(solve: (_) async => [])),
     );
+    await tester.tap(find.text('Luyện tập 3×3'));
+    await tester.pumpAndSettle();
+    expect(find.text('Số nước: 0'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Nhập màu bằng tay'));
     await tester.pumpAndSettle();
     expect(find.text('Còn 54 ô chưa điền.'), findsOneWidget);
@@ -29,6 +37,8 @@ void main() {
   testWidgets(
     'blocks incorrect scan counts, allows correction, and preserves colors after an API error',
     (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       const palette = <Rgb>[
         (red: 235, green: 232, blue: 220),
         (red: 208, green: 35, blue: 41),
@@ -44,11 +54,12 @@ void main() {
         MaterialApp(
           home: CubeReviewScreen(
             photos: photos,
-            solve: (_, cube) async {
+            solve: (cube) async {
               expect(cube.facelets, CubeState.solvedFacelets);
               if (++calls == 1) {
                 throw const AuthRequestException('Máy chủ quá thời gian.');
               }
+              return [];
             },
           ),
         ),
@@ -71,6 +82,7 @@ void main() {
       await tester.tap(find.text('Thử giải lại'));
       await tester.pumpAndSettle();
       expect(calls, 2);
+      expect(find.text('Lời giải 3D'), findsOneWidget);
     },
   );
 }

@@ -9,7 +9,6 @@ import 'core/practice_progress.dart';
 import 'core/practice_widgets.dart';
 import 'games/ranked/ranked_screen.dart';
 import 'games/rubik/cube_entry_screen.dart';
-import 'games/rubik/cube_solution_screen.dart';
 import 'games/rubik/cube_solve_api.dart';
 import 'scores/competition_api.dart';
 import 'scores/leaderboard_pane.dart';
@@ -145,17 +144,8 @@ class _GameHomeState extends State<GameHome> {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => CubeEntryScreen(
-          solve: (context, cube) async {
-            final moves = await auth.requestWithSession(
-              (token) => api.solveCube(token, cube),
-            );
-            if (!context.mounted) return;
-            await Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => CubeSolutionScreen(start: cube, moves: moves),
-              ),
-            );
-          },
+          solve: (cube) =>
+              auth.requestWithSession((token) => api.solveCube(token, cube)),
         ),
       ),
     );
