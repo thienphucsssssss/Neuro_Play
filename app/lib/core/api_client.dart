@@ -1,6 +1,8 @@
 import 'package:dio/dio.dart';
 
 import '../auth/auth_models.dart';
+import '../chat/chat_api.dart';
+import '../chat/chat_socket.dart';
 import '../games/rubik/cube.dart';
 import '../games/rubik/cube_solve_api.dart';
 import '../matches/match_api.dart';
@@ -10,7 +12,13 @@ import '../sudoku/sudoku_api.dart';
 import '../sudoku/sudoku_puzzle.dart';
 
 class ApiClient
-    implements AuthApi, SudokuApi, CompetitionApi, CubeSolveApi, MatchApi {
+    implements
+        AuthApi,
+        SudokuApi,
+        CompetitionApi,
+        CubeSolveApi,
+        MatchApi,
+        ChatApi {
   final _http = Dio(
     BaseOptions(
       baseUrl: const String.fromEnvironment(
@@ -23,7 +31,49 @@ class ApiClient
   );
 
   @override
-  Future<List<MatchSnapshot>> matches(String token) => _competition(
+  Future<ChatInbox> inbox(String token, {String? cursor}) => _authorizedJson(
+    '/api/chat/conversations',
+    token,
+    ChatInbox.fromJson,
+    query: {'cursor': ?cursor},
+  );
+
+  @override
+  Future<ChatConversation> openChat(String token, String username) =>
+      _authorizedJson(
+        '/api/chat/conversations',
+        token,
+        ChatConversation.fromJson,
+        body: {'username': username},
+      );
+
+  @override
+  Future<ChatHistory> chatHistory(
+    String token,
+    String id, {
+    int? before,
+    int? after,
+  }) => _authorizedJson(
+    '/api/chat/conversations/$id/messages',
+    token,
+    ChatHistory.fromJson,
+    query: {'before': ?before, 'after': ?after},
+  );
+
+  @override
+  Future<int> readChat(String token, String id, int through) => _authorizedJson(
+    '/api/chat/conversations/$id/read',
+    token,
+    (json) => json['lastReadSeq'] as int,
+    body: {'through': through},
+  );
+
+  @override
+  Future<ChatSocket> connectChat(String token) =>
+      SocketIoChat.open(_http.options.baseUrl, token);
+
+  @override
+  Future<List<MatchSnapshot>> matches(String token) => _authorizedJson(
     '/api/matches',
     token,
     (value) => (value['matches'] as List<dynamic>)
@@ -37,7 +87,7 @@ class ApiClient
     String username,
     SudokuDifficulty difficulty,
     String requestId,
-  ) => _competition(
+  ) => _authorizedJson(
     '/api/matches',
     token,
     MatchSnapshot.fromJson,
@@ -53,7 +103,7 @@ class ApiClient
     String token,
     String id,
     MatchDecision decision,
-  ) => _competition(
+  ) => _authorizedJson(
     '/api/matches/$id/${decision.name}',
     token,
     MatchSnapshot.fromJson,
@@ -113,7 +163,7 @@ class ApiClient
     String token,
     ScoreGame game,
     ScoreDifficulty difficulty,
-  ) => _competition(
+  ) => _authorizedJson(
     '/api/games/${game.name}/new',
     token,
     RankedStart.fromJson,
@@ -127,7 +177,7 @@ class ApiClient
     String token,
     ScoreGame game,
     RankedMove move,
-  ) => _competition(
+  ) => _authorizedJson(
     '/api/games/${game.name}/move',
     token,
     RankedReceipt.fromJson,
@@ -143,7 +193,7 @@ class ApiClient
     String token,
     ScoreGame game,
     String sessionId,
-  ) => _competition(
+  ) => _authorizedJson(
     '/api/games/${game.name}/submit',
     token,
     RankedResult.fromJson,
@@ -156,7 +206,7 @@ class ApiClient
     ScoreFilter filter,
     int page,
     int? asOf,
-  ) => _competition(
+  ) => _authorizedJson(
     '/api/leaderboard',
     token,
     LeaderboardPage.fromJson,
@@ -174,14 +224,14 @@ class ApiClient
     String token,
     ScoreGame? game,
     int page,
-  ) => _competition(
+  ) => _authorizedJson(
     '/api/scores/me',
     token,
     ScoreHistoryPage.fromJson,
     query: {'page': page, if (game != null) 'game': game.name},
   );
 
-  Future<T> _competition<T>(
+  Future<T> _authorizedJson<T>(
     String path,
     String token,
     T Function(Map<String, dynamic>) decode, {
@@ -199,7 +249,7 @@ class ApiClient
     );
     final data = response.data;
     if (data == null) {
-      throw const FormatException('Missing competition response');
+      throw const FormatException('Missing authenticated response');
     }
     return decode(data);
   });

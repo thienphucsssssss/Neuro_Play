@@ -13,6 +13,7 @@
     "test": "node --test",
     "test:auth": "node --env-file-if-exists=.env.auth-test --test integration/auth.mjs",
     "test:matches": "node --env-file-if-exists=.env.auth-test --test integration/matches.mjs",
+    "test:chat": "node --env-file-if-exists=.env.auth-test --test integration/chat.mjs",
     "db:check": "node --env-file-if-exists=.env src/check-db.ts"
   },
   "dependencies": {

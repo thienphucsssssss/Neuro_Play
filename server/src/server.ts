@@ -7,6 +7,8 @@ import { createRubikSolver } from './rubik/solver.ts';
 import { createTokens } from './auth/tokens.ts';
 import { attachMatches } from './matches/realtime.ts';
 import { MatchStore } from './matches/store.ts';
+import { ChatStore } from './chat/store.ts';
+import { attachChat } from './chat/realtime.ts';
 
 const host = process.env.HOST ?? '127.0.0.1';
 const port = parsePort(process.env.PORT ?? '3000', 'PORT');
@@ -14,10 +16,13 @@ const jwtSecrets = readJwtSecrets();
 const cubeSolver = createRubikSolver();
 const pool = createDatabasePool();
 const matches = new MatchStore(pool);
-const server = createServer(createApp({ pool, jwtSecrets, solveCube: cubeSolver.solve, matches }));
+const chat = new ChatStore(pool);
+const server = createServer(createApp({ pool, jwtSecrets, solveCube: cubeSolver.solve, matches, chat }));
 server.once('close', () => void cubeSolver.close());
 const io = new SocketServer(server, { pingInterval: 5_000, pingTimeout: 8_000, maxHttpBufferSize: 16_384 });
-server.once('close', attachMatches(io, pool, createTokens(jwtSecrets), matches));
+const tokens = createTokens(jwtSecrets);
+server.once('close', attachMatches(io, pool, tokens, matches));
+server.once('close', attachChat(io, pool, tokens, chat));
 
 server.listen(port, host, () => {
   console.log(`API listening at http://${host}:${port}`);

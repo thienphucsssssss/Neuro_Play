@@ -11,6 +11,8 @@ import { createRubikRouter } from './rubik/router.ts';
 import type { SolveCube } from './rubik/contracts.ts';
 import { createMatchesRouter } from './matches/router.ts';
 import type { MatchStore } from './matches/store.ts';
+import { createChatRouter } from './chat/router.ts';
+import type { ChatStore } from './chat/store.ts';
 
 interface AuthOptions {
   pool: Pool;
@@ -18,6 +20,7 @@ interface AuthOptions {
   accessTokenTtlSeconds?: number;
   solveCube?: SolveCube;
   matches?: MatchStore;
+  chat?: ChatStore;
 }
 
 export function createApp(auth?: AuthOptions) {
@@ -36,6 +39,7 @@ export function createApp(auth?: AuthOptions) {
     app.use('/api/games/caro', createRankedRouter(auth.pool, authenticate, 'caro'));
     if (auth.solveCube) app.use('/api/games/rubik', createRubikRouter(authenticate, auth.solveCube));
     if (auth.matches) app.use('/api/matches', createMatchesRouter(auth.matches, authenticate));
+    if (auth.chat) app.use('/api/chat', createChatRouter(auth.chat, authenticate));
     app.use('/api', createScoresRouter(auth.pool, authenticate));
   }
 

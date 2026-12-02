@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import 'auth/auth_controller.dart';
 import 'auth/secure_token_store.dart';
+import 'chat/chat_api.dart';
 import 'core/api_client.dart';
 import 'game_app.dart';
 import 'games/rubik/cube_solve_api.dart';
@@ -30,6 +31,7 @@ void main() {
         providers: [
           Provider<CubeSolveApi>.value(value: api),
           Provider<MatchApi>.value(value: api),
+          Provider<ChatApi>.value(value: api),
         ],
         child: GameApp(
           checkApi: api.checkHealth,
