@@ -278,11 +278,8 @@ class _GameHomeState extends State<GameHome> {
                                 Expanded(flex: 4, child: practice),
                               ],
                             )
-                          else ...[
+                          else
                             daily,
-                            const SizedBox(height: 16),
-                            practice,
-                          ],
                           const SizedBox(height: 24),
                           _SkillLibrary(
                             onSudoku: auth.busy ? null : _play,
@@ -293,6 +290,7 @@ class _GameHomeState extends State<GameHome> {
                             onPuzzle: () => _openGame(ScoreGame.puzzle),
                             onCaro: () => _openGame(ScoreGame.caro),
                           ),
+                          if (!wide) ...[const SizedBox(height: 16), practice],
                           if (auth.message case final message?) ...[
                             const SizedBox(height: 12),
                             Semantics(liveRegion: true, child: Text(message)),
@@ -405,77 +403,70 @@ class _DailyChallenge extends StatelessWidget {
   Widget build(BuildContext context) {
     final type = Theme.of(context).textTheme;
     const foreground = NeuroTheme.onPrimary;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(NeuroTheme.sheetRadius),
-      child: ColoredBox(
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
         color: NeuroTheme.primary,
-        child: LayoutBuilder(
-          builder: (context, bounds) {
-            final showArt =
-                bounds.maxWidth >= 285 &&
-                MediaQuery.textScalerOf(context).scale(16) < 24;
-            final artSize = (bounds.maxWidth * .43).clamp(120.0, 195.0);
-            return Stack(
-              alignment: Alignment.centerRight,
+        borderRadius: BorderRadius.circular(NeuroTheme.sheetRadius),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            header: true,
+            child: Text(
+              completed ? 'Thử thách hôm nay · Đã xong' : 'Thử thách hôm nay',
+              style: type.labelLarge?.copyWith(color: foreground),
+            ),
+          ),
+          LayoutBuilder(
+            builder: (context, bounds) => Row(
+              spacing: 8,
               children: [
-                if (showArt)
-                  Positioned(
-                    right: bounds.maxWidth >= 460 ? 28 : 12,
-                    child: ExcludeSemantics(child: _DailyArt(size: artSize)),
-                  ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: FractionallySizedBox(
-                    widthFactor: showArt ? .62 : 1,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 24, 8, 24),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            completed
-                                ? 'Thử thách hôm nay · Đã xong'
-                                : 'Thử thách hôm nay',
-                            style: type.labelLarge?.copyWith(color: foreground),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Sudoku',
-                            style: type.displaySmall?.copyWith(
-                              color: foreground,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Mức vừa · Suy luận logic',
-                            style: type.bodyLarge?.copyWith(color: foreground),
-                          ),
-                          const SizedBox(height: 16),
-                          OutlinedButton(
-                            onPressed: onPlay,
-                            style: OutlinedButton.styleFrom(
-                              backgroundColor: foreground,
-                              foregroundColor: NeuroTheme.onPrimaryContainer,
-                              side: const BorderSide(color: foreground),
-                            ),
-                            child: Wrap(
-                              spacing: 8,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                Text(completed ? 'Chơi lại' : 'Chơi ngay'),
-                                const Icon(Icons.arrow_forward, size: 18),
-                              ],
-                            ),
-                          ),
-                        ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Sudoku',
+                        style: type.displaySmall?.copyWith(color: foreground),
                       ),
-                    ),
+                      Text(
+                        'Mức vừa · Suy luận logic',
+                        style: type.bodyMedium?.copyWith(color: foreground),
+                      ),
+                    ],
                   ),
                 ),
+                if (bounds.maxWidth >= 248 &&
+                    MediaQuery.textScalerOf(context).scale(16) < 22)
+                  ExcludeSemantics(
+                    child: _DailyArt(
+                      size: (bounds.maxWidth * .34).clamp(88.0, 132.0),
+                    ),
+                  ),
               ],
-            );
-          },
-        ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          OutlinedButton.icon(
+            onPressed: onPlay,
+            style: OutlinedButton.styleFrom(
+              backgroundColor: foreground,
+              foregroundColor: NeuroTheme.onPrimaryContainer,
+              minimumSize: const Size(NeuroTheme.touch, NeuroTheme.touch),
+              side: const BorderSide(color: foreground),
+            ),
+            iconAlignment: IconAlignment.end,
+            icon: const Icon(Icons.arrow_forward, size: 18),
+            label: Text(
+              completed ? 'Chơi lại' : 'Chơi ngay',
+              semanticsLabel: completed
+                  ? 'Chơi lại thử thách Sudoku hôm nay'
+                  : 'Chơi thử thách Sudoku hôm nay',
+            ),
+          ),
+        ],
       ),
     );
   }

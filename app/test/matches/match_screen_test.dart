@@ -42,6 +42,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Thách đấu Sudoku'), findsNothing);
     expect(find.text('Thách đấu 1 đấu 1'), findsNothing);
+    final daily = find.widgetWithText(OutlinedButton, 'Chơi ngay');
+    final library = find.text('Chơi theo kỹ năng');
+    final progress = find.text('Tiến độ Sudoku trên thiết bị');
+    expect(tester.getSize(daily).height, greaterThanOrEqualTo(48));
+    expect(
+      tester.getTopLeft(daily).dy,
+      lessThan(tester.getTopLeft(library).dy),
+    );
+    expect(
+      tester.getTopLeft(library).dy,
+      lessThan(tester.getTopLeft(progress).dy),
+    );
 
     final notice = find.text('1 lời mời thách đấu');
     await tester.ensureVisible(notice);

@@ -158,6 +158,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(recorded, hasLength(1));
       expect(find.text('Hoàn thành Sudoku!'), findsOneWidget);
+      final score = find.text('1.460');
+      final time = find.text('00:20');
+      final mistakes = find.text('0');
+      expect(tester.getCenter(score).dx, closeTo(160, 1));
+      expect(
+        tester.getBottomLeft(score).dy,
+        lessThan(tester.getTopLeft(time).dy),
+      );
+      expect(
+        tester.getBottomLeft(score).dy,
+        lessThan(tester.getTopLeft(mistakes).dy),
+      );
       expect(find.text('Suy luận logic'), findsOneWidget);
       expect(find.text('1 / 5 ván'), findsOneWidget);
       expect(find.text('30 / 100 XP'), findsOneWidget);

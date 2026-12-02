@@ -30,7 +30,9 @@ class SudokuMetric extends StatelessWidget {
     label: '$label $value',
     excludeSemantics: true,
     child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: isScore
+          ? CrossAxisAlignment.center
+          : CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
@@ -38,7 +40,12 @@ class SudokuMetric extends StatelessWidget {
           style: Theme.of(context).textTheme.labelMedium
               ?.copyWith(color: NeuroTheme.muted),
         ),
-        Text(value, style: isScore ? NeuroTheme.score : NeuroTheme.metric),
+        Text(
+          value,
+          style: isScore
+              ? NeuroTheme.score.copyWith(color: NeuroTheme.onPrimaryContainer)
+              : NeuroTheme.metric,
+        ),
       ],
     ),
   );
@@ -67,8 +74,8 @@ class SudokuResultView extends StatelessWidget {
     final outcome = Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
-        color: NeuroTheme.successFill,
-        border: Border.all(color: NeuroTheme.outline),
+        color: NeuroTheme.card,
+        border: Border.all(color: NeuroTheme.rule),
         borderRadius: BorderRadius.circular(NeuroTheme.sheetRadius),
       ),
       child: Column(
@@ -109,23 +116,34 @@ class SudokuResultView extends StatelessWidget {
                   : title;
             },
           ),
-          const SizedBox(height: 4),
-          Text('Độ khó · ${result.difficulty.label}', style: type.bodyMedium),
+          const SizedBox(height: 16),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: NeuroTheme.primaryContainer,
+              borderRadius: BorderRadius.circular(NeuroTheme.cardRadius),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+              child: Center(
+                child: SudokuMetric(
+                  label: 'Điểm ván',
+                  value: NumberFormat.decimalPattern('vi').format(result.score),
+                  isScore: true,
+                ),
+              ),
+            ),
+          ),
           const SizedBox(height: 16),
           Wrap(
-            spacing: 20,
+            spacing: 24,
             runSpacing: 8,
             children: [
-              SudokuMetric(
-                label: 'Điểm ván',
-                value: NumberFormat.decimalPattern('vi').format(result.score),
-                isScore: true,
-              ),
               SudokuMetric(
                 label: 'Thời gian',
                 value: formatSudokuTime(result.durationSec),
               ),
               SudokuMetric(label: 'Số lỗi', value: '${result.mistakes}'),
+              SudokuMetric(label: 'Độ khó', value: result.difficulty.label),
             ],
           ),
         ],
@@ -184,10 +202,8 @@ class SudokuResultView extends StatelessWidget {
                   Expanded(child: stats),
                 ],
               )
-            else ...[
+            else
               outcome,
-              stats,
-            ],
             Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -202,6 +218,7 @@ class SudokuResultView extends StatelessWidget {
                 ),
               ],
             ),
+            if (!wide) stats,
           ],
         );
       },
