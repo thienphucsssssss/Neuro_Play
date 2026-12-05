@@ -7,6 +7,8 @@ import 'auth/auth_controller.dart';
 import 'chat/chat_api.dart';
 import 'chat/chat_controller.dart';
 import 'chat/chat_inbox_screen.dart';
+import 'core/daily_progress.dart';
+import 'core/daily_progress_widgets.dart';
 import 'core/neuro_theme.dart';
 import 'core/practice_progress.dart';
 import 'core/practice_widgets.dart';
@@ -47,6 +49,7 @@ class _GameHomeState extends State<GameHome> {
   MatchController? _matches;
   ChatController? _chat;
   RewardsController? _rewards;
+  DailyProgressController? _dailyProgress;
   late Future<void> _load;
   Future<void> _writes = Future<void>.value();
   PracticeProgress? _progress;
@@ -60,6 +63,14 @@ class _GameHomeState extends State<GameHome> {
   void initState() {
     super.initState();
     final auth = context.read<AuthController>();
+    if (widget.competitionApi case final DailyProgressApi api) {
+      final progress = _dailyProgress = DailyProgressController(
+        () => auth.requestWithSession(api.dailyProgress),
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(progress.refresh());
+      });
+    }
     if (widget.sudokuApi case final RewardsApi api) {
       final rewards = _rewards = RewardsController(
         api,
@@ -88,6 +99,7 @@ class _GameHomeState extends State<GameHome> {
         _matches?.setForeground(true);
         _chat?.setForeground(true);
         unawaited(auth.reloadProfile());
+        _refreshDailyProgress();
         if (_rewards case final rewards?) unawaited(rewards.refresh());
         setState(() {});
       },
@@ -105,6 +117,7 @@ class _GameHomeState extends State<GameHome> {
     _matches?.dispose();
     _chat?.dispose();
     _rewards?.dispose();
+    _dailyProgress?.dispose();
     super.dispose();
   }
 
@@ -163,6 +176,7 @@ class _GameHomeState extends State<GameHome> {
       );
     } finally {
       _openingSudoku = false;
+      _refreshDailyProgress();
       if (mounted && _rewards != null) unawaited(_rewards!.refresh());
     }
   }
@@ -175,17 +189,53 @@ class _GameHomeState extends State<GameHome> {
     });
   }
 
-  void _openGame(ScoreGame game) {
+  void _refreshDailyProgress() {
+    if (_dailyProgress case final progress? when mounted) {
+      unawaited(progress.refresh());
+    }
+  }
+
+  Future<void> _openGame(ScoreGame game, {bool ranked = false}) async {
     final auth = context.read<AuthController>();
-    Navigator.of(context).push(
+    await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => GameModeScreen(
-          game: game,
-          api: widget.competitionApi,
-          authorize: auth.requestWithSession,
+        builder: (_) => ranked
+            ? RankedGameScreen(
+                game: game,
+                api: widget.competitionApi,
+                authorize: auth.requestWithSession,
+              )
+            : GameModeScreen(
+                game: game,
+                api: widget.competitionApi,
+                authorize: auth.requestWithSession,
+                onRankedReturn: _refreshDailyProgress,
+              ),
+      ),
+    );
+    _refreshDailyProgress();
+  }
+
+  Future<void> _chooseRankedMission() async {
+    final game = await showModalBottomSheet<ScoreGame>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final game in [ScoreGame.puzzle, ScoreGame.caro])
+              ListTile(
+                title: Text('${game.label} · Xếp hạng'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.pop(context, game),
+              ),
+          ],
         ),
       ),
     );
+    if (mounted && game != null) await _openGame(game, ranked: true);
   }
 
   void _openCube(CubeSolveApi api) {
@@ -206,12 +256,23 @@ class _GameHomeState extends State<GameHome> {
     final cubeApi = context.watch<CubeSolveApi?>();
     final today = DateTime.now();
     final progress = _progress;
-    final daily = _DailyChallenge(
-      completed: progress?.practicedOn(today) ?? false,
-      onPlay: auth.busy
-          ? null
-          : () => _play(difficulty: SudokuDifficulty.medium),
-    );
+    final daily = switch (_dailyProgress) {
+      final controller? => DailyProgressSection(
+        controller: controller,
+        title: 'Nhiệm vụ hôm nay',
+        builder: (snapshot) => DailyMissions(
+          progress: snapshot,
+          onSudoku: _play,
+          onRanked: _chooseRankedMission,
+        ),
+      ),
+      null => _DailyChallenge(
+        completed: progress?.practicedOn(today) ?? false,
+        onPlay: auth.busy
+            ? null
+            : () => _play(difficulty: SudokuDifficulty.medium),
+      ),
+    };
     final practice = _practice(today, progress);
     return Scaffold(
       appBar: AppBar(
@@ -339,6 +400,14 @@ class _GameHomeState extends State<GameHome> {
                 api: widget.competitionApi,
                 health: widget.health,
                 active: _destination == 2,
+                badges: switch (_dailyProgress) {
+                  final controller? => DailyProgressSection(
+                    controller: controller,
+                    title: 'Huy hiệu',
+                    builder: (snapshot) => PracticeBadges(progress: snapshot),
+                  ),
+                  null => null,
+                },
               )
             else
               const SizedBox.shrink(),

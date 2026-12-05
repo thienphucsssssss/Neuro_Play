@@ -11,6 +11,7 @@ import '../scores/competition_api.dart';
 import '../sudoku/sudoku_api.dart';
 import '../sudoku/sudoku_coach.dart';
 import '../sudoku/sudoku_puzzle.dart';
+import 'daily_progress.dart';
 import 'rewards_api.dart';
 
 class ApiClient
@@ -20,6 +21,7 @@ class ApiClient
         SudokuRecommendationApi,
         SudokuCoachApi,
         RewardsApi,
+        DailyProgressApi,
         CompetitionApi,
         CaroReplayApi,
         CubeSolveApi,
@@ -84,6 +86,10 @@ class ApiClient
     }
     throw const FormatException('Invalid Sudoku coach response');
   });
+
+  @override
+  Future<DailyProgress> dailyProgress(String token) =>
+      _authorizedJson('/api/practice/progress', token, DailyProgress.fromJson);
 
   @override
   Future<RewardStatus> rewards(String token) =>

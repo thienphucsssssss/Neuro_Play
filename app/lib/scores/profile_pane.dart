@@ -17,11 +17,13 @@ class ProfilePane extends StatefulWidget {
   const ProfilePane({
     required this.api,
     required this.health,
+    this.badges,
     required this.active,
     super.key,
   });
   final CompetitionApi api;
   final Widget health;
+  final Widget? badges;
   final bool active;
 
   @override
@@ -147,6 +149,7 @@ class _ProfilePaneState extends State<ProfilePane> {
             onPressed: auth.busy ? null : _refresh,
             child: const Text('Tải lại hồ sơ'),
           ),
+          ?widget.badges,
           if (_pager.latest case final page?) ...[
             Text(
               'Thống kê theo trò',

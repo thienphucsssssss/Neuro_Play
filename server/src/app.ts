@@ -14,6 +14,7 @@ import { createMatchesRouter } from './matches/router.ts';
 import type { MatchStore } from './matches/store.ts';
 import { createChatRouter } from './chat/router.ts';
 import type { ChatStore } from './chat/store.ts';
+import { createPracticeRouter } from './progress/router.ts';
 import { createRewardsRouter } from './rewards/router.ts';
 
 interface AuthOptions {
@@ -37,6 +38,7 @@ export function createApp(auth?: AuthOptions) {
     const tokens = createTokens(auth.jwtSecrets, auth.accessTokenTtlSeconds);
     const authenticate = requireLiveSession(auth.pool, tokens);
     app.use('/api/auth', createAuthRouter(auth.pool, tokens, authenticate));
+    app.use('/api/practice', createPracticeRouter(auth.pool, authenticate));
     app.use('/api/rewards', createRewardsRouter(auth.pool, authenticate));
     app.use('/api/games/sudoku', createSudokuRouter(auth.pool, authenticate, undefined, auth.coach));
     app.use('/api/games/puzzle', createRankedRouter(auth.pool, authenticate, 'puzzle'));
