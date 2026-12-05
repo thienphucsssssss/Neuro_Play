@@ -5,8 +5,10 @@ import { rateLimit } from 'express-rate-limit';
 import type { UserProfile } from '../auth/live-session.ts';
 import { generateSudoku, isSudokuDifficulty, newSudokuSeed, SudokuGenerationExhausted } from './generator.ts';
 import type { SudokuDifficulty } from './generator.ts';
-import { applySudokuMove, startSudoku, submitSudoku, sudokuCoachBoard, SudokuRequestError } from './store.ts';
-import { makeSudokuCoach, validateCoachStep } from './coach.ts';
+import { applySudokuMove, startSudoku, submitSudoku, openSudokuHint, SudokuRequestError } from './store.ts';
+import { makeSudokuCoach } from './coach.ts';
+import { sudokuRecommendation } from './recommendation.ts';
+import { hintCost } from '../rewards/store.ts';
 
 const invalidInput = { error: 'Dữ liệu Sudoku không hợp lệ.' };
 const retryLater = { error: 'Chưa thể tạo đề Sudoku. Vui lòng thử lại.' };
@@ -37,6 +39,11 @@ export function createSudokuRouter(
   router.use((_request, response, next) => {
     response.set('Cache-Control', 'no-store');
     next();
+  });
+
+  router.get('/recommendation', authenticate, async (_request, response) => {
+    const user: UserProfile = response.locals.user;
+    return response.json(await sudokuRecommendation(pool, user.id));
   });
 
   router.post('/new', authenticate, json, async (request, response) => {
@@ -86,7 +93,7 @@ export function createSudokuRouter(
     windowMs: 60_000,
     limit: 10,
     keyGenerator: (_request, response) => (response.locals.user as UserProfile).id,
-    message: { error: 'Bạn có thể dùng gợi ý trên thiết bị trong lúc chờ.' },
+    message: { error: 'Bạn đã gửi nhiều yêu cầu gợi ý. Vui lòng chờ rồi thử lại.' },
   }), json, async (request, response) => {
     const body: unknown = request.body;
     if (!isBody(body)) return response.status(400).json(invalidInput);
@@ -100,12 +107,15 @@ export function createSudokuRouter(
       return response.status(400).json(invalidInput);
     }
     const user: UserProfile = response.locals.user;
-    const board = await sudokuCoachBoard(pool, user.id, sessionId, moveNo);
     const step = { technique, targetCell, candidates, unit } as const;
-    if (!validateCoachStep(board, step)) {
-      return response.status(422).json({ error: 'Gợi ý không khớp bàn hiện tại.' });
+    const result = await openSudokuHint(pool, user.id, sessionId, moveNo, step);
+    const { board, hint, balance, charged } = result;
+    if (!board || !hint) {
+      return response.status(409).json({
+        error: 'Bạn chưa đủ điểm để mở gợi ý.', code: 'insufficient_reward_points', balance, hintCost,
+      });
     }
-    return response.json(await coach.explain(board, step));
+    return response.json({ hint, balance, charged, ...await coach.explain(board, hint) });
   });
 
   const handleError: ErrorRequestHandler = (error: unknown, _request, response, next) => {

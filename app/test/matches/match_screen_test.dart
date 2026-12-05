@@ -7,6 +7,7 @@ import 'package:game_tri_tue/auth/auth_models.dart';
 import 'package:game_tri_tue/core/api_client.dart';
 import 'package:game_tri_tue/core/neuro_theme.dart';
 import 'package:game_tri_tue/game_home.dart';
+import 'package:game_tri_tue/matches/elo_leaderboard_screen.dart';
 import 'package:game_tri_tue/matches/match_api.dart';
 import 'package:game_tri_tue/matches/match_controller.dart';
 import 'package:game_tri_tue/matches/match_screen.dart';
@@ -42,6 +43,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Thách đấu Sudoku'), findsNothing);
     expect(find.text('Thách đấu 1 đấu 1'), findsNothing);
+    final daily = find.widgetWithText(OutlinedButton, 'Chơi ngay');
+    final library = find.text('Chơi theo kỹ năng');
+    final progress = find.text('Tiến độ Sudoku trên thiết bị');
+    expect(tester.getSize(daily).height, greaterThanOrEqualTo(48));
+    expect(
+      tester.getTopLeft(daily).dy,
+      lessThan(tester.getTopLeft(library).dy),
+    );
+    expect(
+      tester.getTopLeft(library).dy,
+      lessThan(tester.getTopLeft(progress).dy),
+    );
 
     final notice = find.text('1 lời mời thách đấu');
     await tester.ensureVisible(notice);
@@ -54,6 +67,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Thách đấu Sudoku'), findsOneWidget);
     expect(find.text('Chấp nhận'), findsOneWidget);
+    await tester.ensureVisible(find.text('Bảng ELO'));
+    await tester.tap(find.text('Bảng ELO'));
+    await tester.pumpAndSettle();
+    expect(find.text('Bảng xếp hạng ELO'), findsOneWidget);
+    expect(find.text('Chơi một trận để có hạng'), findsOneWidget);
+    expect(find.text('ELO 1000'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
 
     await tester.pageBack();
     await tester.pumpAndSettle();
@@ -61,6 +82,102 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     auth.dispose();
   });
+
+  testWidgets('shows the personal ELO rank even outside the first page', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final api = _Fixture()
+      ..elo = const EloLeaderboardPage(
+        entries: [
+          EloLeaderboardEntry(
+            userId: '1',
+            displayName: 'Hà',
+            rank: 1,
+            elo: 1420,
+          ),
+        ],
+        me: EloLeaderboardEntry(
+          userId: '2',
+          displayName: 'guest',
+          rank: 23,
+          elo: 1108,
+        ),
+        nextPage: null,
+      );
+    final auth = AuthController(api: api, tokenStore: api);
+    await auth.login('guest', 'test password');
+    final controller = MatchController(api, auth);
+    await controller.connect();
+    await tester.pumpWidget(
+      MaterialApp(home: MatchScreen(controller: controller)),
+    );
+    await tester.ensureVisible(find.text('Bảng ELO'));
+    await tester.tap(find.text('Bảng ELO'));
+    await tester.pumpAndSettle();
+    expect(find.text('#23'), findsOneWidget);
+    expect(find.text('ELO 1108'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(RegExp(r'Hạng 1.*Hà.*ELO 1420')),
+      findsOneWidget,
+    );
+    semantics.dispose();
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    auth.dispose();
+  });
+
+  testWidgets(
+    'reloads page one if the personal ELO changes during pagination',
+    (tester) async {
+      const old = EloLeaderboardEntry(
+        userId: '2',
+        displayName: 'guest',
+        rank: 3,
+        elo: 1000,
+      );
+      const current = EloLeaderboardEntry(
+        userId: '2',
+        displayName: 'guest',
+        rank: 2,
+        elo: 1016,
+      );
+      final calls = <int>[];
+      final api = _Fixture()
+        ..onEloPage = (page) {
+          calls.add(page);
+          return switch (calls.length) {
+            1 => const EloLeaderboardPage(entries: [old], me: old, nextPage: 2),
+            2 => const EloLeaderboardPage(
+              entries: [],
+              me: current,
+              nextPage: null,
+            ),
+            _ => const EloLeaderboardPage(
+              entries: [current],
+              me: current,
+              nextPage: null,
+            ),
+          };
+        };
+      final auth = AuthController(api: api, tokenStore: api);
+      await auth.login('guest', 'test password');
+      await tester.pumpWidget(
+        MaterialApp(
+          home: EloLeaderboardScreen(api: api, auth: auth),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('ELO 1000'), findsNWidgets(2));
+      await tester.tap(find.text('Tải thêm'));
+      await tester.pumpAndSettle();
+      expect(calls, [1, 2, 1]);
+      expect(find.text('ELO 1016'), findsNWidgets(2));
+      expect(find.text('ELO 1000'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      auth.dispose();
+    },
+  );
 
   testWidgets(
     'accepts an invitation and keeps the result after the match ends',
@@ -213,11 +330,18 @@ MatchSnapshot _snapshot(
   });
 }
 
-class _Fixture implements MatchApi, AuthApi, RefreshTokenStore {
+class _Fixture
+    implements MatchApi, AuthApi, RefreshTokenStore, EloLeaderboardApi {
   _Fixture({this.initial});
 
   final MatchSnapshot? initial;
   final socket = _Channel();
+  EloLeaderboardPage Function(int)? onEloPage;
+  EloLeaderboardPage elo = const EloLeaderboardPage(
+    entries: [],
+    me: null,
+    nextPage: null,
+  );
   static const tokens = AuthTokens(
     accessToken: 'access',
     refreshToken: 'refresh',
@@ -230,6 +354,10 @@ class _Fixture implements MatchApi, AuthApi, RefreshTokenStore {
 
   @override
   Future<MatchSocket> openMatches(String token) async => socket;
+
+  @override
+  Future<EloLeaderboardPage> eloLeaderboard(String token, int page) async =>
+      onEloPage?.call(page) ?? elo;
 
   @override
   Future<MatchSnapshot> decide(

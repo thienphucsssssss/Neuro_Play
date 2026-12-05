@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+
 import 'sudoku_puzzle.dart';
 
 typedef SudokuAuthorize = Future<T> Function<T>(Future<T> Function(String));
@@ -13,6 +15,50 @@ abstract interface class SudokuApi {
     String sessionId,
     List<int> board,
   );
+}
+
+abstract interface class SudokuRecommendationApi {
+  Future<SudokuRecommendation> sudokuRecommendation(
+    String accessToken,
+    CancelToken cancel,
+  );
+}
+
+enum SudokuRecommendationReason { newPlayer, learning, raise, lower, steady }
+
+final class SudokuRecommendation {
+  const SudokuRecommendation({
+    required this.difficulty,
+    required this.sampleCount,
+    required this.reason,
+  });
+
+  factory SudokuRecommendation.fromJson(Map<String, dynamic> json) =>
+      switch (json) {
+        {
+          'difficulty': String difficulty,
+          'sampleCount': int sampleCount,
+          'reason': String reason,
+        }
+            when sampleCount >= 0 && sampleCount <= 5 =>
+          SudokuRecommendation(
+            difficulty: SudokuDifficulty.fromCode(difficulty),
+            sampleCount: sampleCount,
+            reason: switch (reason) {
+              'new_player' => SudokuRecommendationReason.newPlayer,
+              'learning' => SudokuRecommendationReason.learning,
+              'raise' => SudokuRecommendationReason.raise,
+              'lower' => SudokuRecommendationReason.lower,
+              'steady' => SudokuRecommendationReason.steady,
+              _ => throw const FormatException('Invalid recommendation reason'),
+            },
+          ),
+        _ => throw const FormatException('Invalid Sudoku recommendation'),
+      };
+
+  final SudokuDifficulty difficulty;
+  final int sampleCount;
+  final SudokuRecommendationReason reason;
 }
 
 final class SudokuMove {

@@ -60,14 +60,64 @@ String _unitLabel(int unit) => switch (unit) {
 };
 
 typedef CoachExplanation = ({String text, bool fromAi});
+typedef OpenedSudokuHint = ({
+  Map<String, dynamic> step,
+  CoachExplanation explanation,
+  int balance,
+});
 
 abstract interface class SudokuCoachApi {
-  Future<CoachExplanation> explainSudoku(
+  Future<OpenedSudokuHint> explainSudoku(
     String token,
     String sessionId,
     SudokuHint hint,
     CancelToken cancel,
   );
+}
+
+SudokuHint confirmedSudokuHint(
+  Map<String, dynamic> step,
+  SudokuBoard board,
+  int revision,
+) {
+  if (step
+      case {
+        'technique': final String technique,
+        'targetCell': final int cell,
+        'candidates': final List digits,
+      }
+      when cell >= 0 &&
+          cell < 81 &&
+          board.valueAt(cell) == 0 &&
+          digits.isNotEmpty &&
+          digits.every((digit) => digit is int && digit >= 1 && digit <= 9)) {
+    final kind = SudokuHintTechnique.values.byName(technique);
+    final unit = step['unit'];
+    final evidence = switch (kind) {
+      SudokuHintTechnique.hiddenSingle
+          when unit is int && unit >= 0 && unit < 27 =>
+        SudokuBoard.units[unit].where((index) => index != cell).toSet(),
+      SudokuHintTechnique.nakedSingle || SudokuHintTechnique.candidates =>
+        SudokuBoard.units
+            .where((line) => line.contains(cell))
+            .expand((line) => line)
+            .where((index) => board.valueAt(index) != 0)
+            .toSet(),
+      _ => throw const FormatException('Invalid Sudoku hint technique'),
+    };
+    if (kind != SudokuHintTechnique.candidates && digits.length != 1) {
+      throw const FormatException('Invalid Sudoku hint candidates');
+    }
+    return SudokuHint(
+      technique: kind,
+      targetCell: cell,
+      candidates: digits.cast<int>(),
+      evidenceCells: evidence,
+      boardRevision: revision,
+      unit: unit is int ? unit : null,
+    );
+  }
+  throw const FormatException('Invalid Sudoku hint receipt');
 }
 
 SudokuHint? findSudokuHint(SudokuBoard board, int revision) {

@@ -3,6 +3,8 @@ import { transact } from '../config/transaction.ts';
 import { generateSudoku } from './generator.ts';
 import type { SudokuDifficulty } from './generator.ts';
 import { evaluateSudokuMove, sudokuScore } from './rules.ts';
+import { hintCost, lockRewardAccount, rewardBalance } from '../rewards/store.ts';
+import { validateCoachStep, type CoachStep } from './coach.ts';
 
 interface Session extends RowDataPacket {
   gameId: number;
@@ -95,19 +97,36 @@ async function lockSudoku(connection: PoolConnection, userId: string, sessionId:
   return { session, seed: session.seed, progress };
 }
 
-export async function sudokuCoachBoard(pool: Pool, userId: string, sessionId: string, moveNo: number) {
-  const snapshot = await transact(pool, async (connection) => {
+export function openSudokuHint(pool: Pool, userId: string, sessionId: string, moveNo: number, step: CoachStep) {
+  return transact(pool, async (connection) => {
+    await lockRewardAccount(connection, userId);
     const { session, seed, progress } = await lockSudoku(connection, userId, sessionId);
     if (session.status !== 'active' || progress.durationSec !== null || Number(progress.moveNo) !== moveNo) {
       throw new SudokuRequestError(409, 'Bàn Sudoku đã thay đổi.');
     }
-    return { seed, difficulty: session.difficulty, board: [...progress.board].map(Number) };
+    const board = [...progress.board].map(Number);
+    const key = `sudoku:${sessionId}:${moveNo}`;
+    const [[previous]] = await connection.execute<(RowDataPacket & { receipt: CoachStep })[]>(
+      'SELECT receipt FROM reward_events WHERE user_id = CAST(? AS UNSIGNED) AND event_key = ?', [userId, key],
+    );
+    if (previous) {
+      return { board, hint: previous.receipt, balance: await rewardBalance(connection, userId), charged: 0 };
+    }
+    const { solution } = generateSudoku(seed, session.difficulty);
+    if (board.some((digit, cell) => digit !== 0 && digit !== solution[cell])) {
+      throw new SudokuRequestError(422, 'Hãy kiểm tra các ô đã điền trước khi xin giải thích.');
+    }
+    if (!validateCoachStep(board, step)) {
+      throw new SudokuRequestError(422, 'Gợi ý không khớp bàn hiện tại.');
+    }
+    const balance = await rewardBalance(connection, userId);
+    if (balance < hintCost) return { balance };
+    await connection.execute(
+      'INSERT INTO reward_events (user_id, event_key, delta, receipt) VALUES (CAST(? AS UNSIGNED), ?, ?, ?)',
+      [userId, key, -hintCost, JSON.stringify(step)],
+    );
+    return { board, hint: step, balance: balance - hintCost, charged: hintCost };
   });
-  const { solution } = generateSudoku(snapshot.seed, snapshot.difficulty);
-  if (snapshot.board.some((digit, cell) => digit !== 0 && digit !== solution[cell])) {
-    throw new SudokuRequestError(422, 'Hãy kiểm tra các ô đã điền trước khi xin giải thích.');
-  }
-  return snapshot.board;
 }
 
 export function applySudokuMove(pool: Pool, userId: string, move: SudokuMove) {

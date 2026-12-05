@@ -186,6 +186,8 @@ test('two authenticated players receive one puzzle and concurrent finish retries
   const host = await api.account();
   const guest = await api.account();
   const outsider = await api.account();
+  const ratingPath = '/api/leaderboard/elo';
+  assert.equal((await api.json(ratingPath, { accessToken: host.accessToken })).me, null);
   const round = await start(api, host, guest);
   const { a, b, match, blanks, solution } = round;
   await api.snapshot(outsider, match, 404);
@@ -218,6 +220,72 @@ test('two authenticated players receive one puzzle and concurrent finish retries
   ]);
   const { user } = await api.json('/api/auth/me', { accessToken: host.accessToken });
   assert.equal(user.elo, 1016);
+  const board = await api.json(ratingPath, { accessToken: host.accessToken });
+  const opponent = await api.json(ratingPath, { accessToken: guest.accessToken });
+  assert.equal(board.me.elo, 1016);
+  assert.equal(opponent.me.elo, 984);
+  assert.ok(board.me.rank < opponent.me.rank);
+  assert.deepEqual(await api.json('/api/games/sudoku/recommendation', { accessToken: host.accessToken }),
+    { difficulty: 'easy', sampleCount: 0, reason: 'new_player' });
+});
+
+test('ELO standings share ranks, paginate by position and return the viewer outside page one', async (context) => {
+  const api = await setup(context);
+  const viewer = await api.account();
+  const cancelled = await api.account();
+  const others = [];
+  const highest = 1_000_000;
+  for (let i = 0; i < 21; i++) {
+    const name = `${prefix}_leader${i}`;
+    const [result] = await pool.execute(
+      'INSERT INTO users (username, email, password_hash, display_name, elo) VALUES (?, ?, ?, ?, ?)',
+      [name, `${name}@example.test`, 'fixture', `Người chơi ${i}`, highest - (i === 1 ? 0 : i)],
+    );
+    others.push(String(result.insertId));
+  }
+  await pool.execute('UPDATE users SET elo = ? WHERE id = ?', [highest - 21, viewer.id]);
+  await pool.execute('UPDATE users SET elo = ? WHERE id = ?', [highest + 1, cancelled.id]);
+
+  async function recordedMatch(ids, outcome) {
+    const id = randomUUID();
+    cleanupMatches.add(id);
+    const puzzle = '0'.repeat(81);
+    await pool.execute(
+      `INSERT INTO matches (id, difficulty, seed, puzzle, status, created_at, invite_until)
+       VALUES (?, 'easy', 'fixture', ?, 'ended', 0, 0)`, [id, puzzle],
+    );
+    for (const [index, userId] of ids.entries()) {
+      await pool.execute('INSERT INTO match_players (match_id, user_id, role, board) VALUES (?, ?, ?, ?)',
+        [id, userId, index === 0 ? 'host' : 'guest', puzzle]);
+      await pool.execute(
+        `INSERT INTO match_results (match_id, user_id, outcome, mistakes, elo_before, elo_after)
+         VALUES (?, ?, ?, 0, 1000, 1000)`, [id, userId, outcome],
+      );
+    }
+  }
+
+  const rated = [...others, viewer.id];
+  for (let i = 0; i < rated.length; i += 2) await recordedMatch(rated.slice(i, i + 2), 'draw');
+  await recordedMatch([cancelled.id, viewer.id], 'cancelled');
+
+  const path = '/api/leaderboard/elo';
+  await api.json(path, { expected: 401 });
+  await api.json(`${path}?page=0`, { accessToken: viewer.accessToken, expected: 400 });
+  const first = await api.json(path, { accessToken: viewer.accessToken });
+  assert.equal(first.entries.length, 20);
+  assert.equal(first.nextPage, 2);
+  assert.deepEqual(first.entries.slice(0, 3).map(({ userId, rank }) => [userId, rank]),
+    [[others[0], 1], [others[1], 1], [others[2], 3]]);
+  assert.deepEqual(Object.keys(first.entries[0]).sort(), ['avatarUrl', 'displayName', 'elo', 'rank', 'userId']);
+  assert.equal(first.me.userId, viewer.id);
+  assert.equal(first.me.rank, 22);
+  assert.ok(first.entries.every(({ userId }) => userId !== viewer.id && userId !== cancelled.id));
+  const second = await api.json(`${path}?page=2`, { accessToken: viewer.accessToken });
+  assert.deepEqual(second.entries.slice(0, 2).map((row) => row.userId), [others.at(-1), viewer.id]);
+  assert.deepEqual(second.me, first.me);
+  assert.equal((await api.json(path, { accessToken: cancelled.accessToken })).me, null);
+  const pastEnd = await api.json(`${path}?page=999999`, { accessToken: viewer.accessToken });
+  assert.deepEqual(pastEnd, { entries: [], me: first.me, nextPage: null });
 });
 
 test('reconnect restores a private board, accepts exact receipts and settles a missed lease', async (context) => {
