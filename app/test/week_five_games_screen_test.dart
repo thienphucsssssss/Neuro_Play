@@ -74,9 +74,29 @@ void main() {
     expect(find.text('Chiến thuật và dự đoán'), findsOneWidget);
     await _tap(tester, find.text('Xem lại ván'));
     expect(find.text('Nước 0 / 9'), findsOneWidget);
-    await _tap(tester, find.text('Tiến một nước'));
+    expect(find.text('Tiến một nước'), findsNothing);
+    expect(find.text('Lùi một nước'), findsNothing);
+    for (final (label, icon) in [
+      ('Về đầu', Icons.skip_previous),
+      ('Lùi một nước', Icons.play_arrow),
+      ('Tiến một nước', Icons.play_arrow),
+      ('Về cuối', Icons.skip_next),
+    ]) {
+      final control = find.byTooltip(label);
+      expect(control, findsOneWidget);
+      expect(
+        find.descendant(of: control, matching: find.byIcon(icon)),
+        findsOneWidget,
+      );
+      expect(tester.getSize(control).shortestSide, greaterThanOrEqualTo(48));
+    }
+    await _tap(tester, find.byTooltip('Tiến một nước'));
     expect(find.text('Nước 1 / 9 · X · Hàng 5, cột 1'), findsOneWidget);
-    await _tap(tester, find.text('Lùi một nước'));
+    await _tap(tester, find.byTooltip('Lùi một nước'));
+    expect(find.text('Nước 0 / 9'), findsOneWidget);
+    await _tap(tester, find.byTooltip('Về cuối'));
+    expect(find.textContaining('Nước 9 / 9'), findsOneWidget);
+    await _tap(tester, find.byTooltip('Về đầu'));
     expect(find.text('Nước 0 / 9'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

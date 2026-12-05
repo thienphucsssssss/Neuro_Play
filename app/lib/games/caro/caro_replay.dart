@@ -198,6 +198,14 @@ class _CaroReplayState extends State<CaroReplay> {
         : 'Trước nước ${selected.ply}';
     final line = end ? widget.winningLine : const <int>[];
     final wide = MediaQuery.sizeOf(context).width >= 840;
+    final navigationStyle = IconButton.styleFrom(
+      minimumSize: const Size.square(NeuroTheme.touch),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(
+          Radius.circular(NeuroTheme.controlRadius),
+        ),
+      ),
+    );
     final boardPane = Column(
       key: _boardKey,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -218,38 +226,38 @@ class _CaroReplayState extends State<CaroReplay> {
         Row(
           spacing: 6,
           children: [
-            IconButton.outlined(
-              tooltip: 'Về đầu',
-              constraints: const BoxConstraints.tightFor(width: 48, height: 48),
-              onPressed: _step == 0 && selected == null ? null : () => _goTo(0),
-              icon: const Icon(Icons.first_page),
-            ),
-            Expanded(
-              child: OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(48, 48),
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                ),
-                onPressed: _step == 0 ? null : () => _goTo(_step - 1),
-                child: const Text('Lùi một nước', textAlign: TextAlign.center),
+            for (final (label, icon, target, enabled) in [
+              (
+                'Về đầu',
+                const Icon(Icons.skip_previous),
+                0,
+                _step > 0 || selected != null,
               ),
-            ),
-            Expanded(
-              child: FilledButton(
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(48, 48),
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
+              (
+                'Lùi một nước',
+                const RotatedBox(
+                  quarterTurns: 2,
+                  child: Icon(Icons.play_arrow),
                 ),
-                onPressed: end ? null : () => _goTo(_step + 1),
-                child: const Text('Tiến một nước', textAlign: TextAlign.center),
+                _step - 1,
+                _step > 0,
               ),
-            ),
-            IconButton.outlined(
-              tooltip: 'Về cuối',
-              constraints: const BoxConstraints.tightFor(width: 48, height: 48),
-              onPressed: end ? null : () => _goTo(widget.moves.length),
-              icon: const Icon(Icons.last_page),
-            ),
+              ('Tiến một nước', const Icon(Icons.play_arrow), _step + 1, !end),
+              (
+                'Về cuối',
+                const Icon(Icons.skip_next),
+                widget.moves.length,
+                !end,
+              ),
+            ])
+              Expanded(
+                child: IconButton.outlined(
+                  style: navigationStyle,
+                  tooltip: label,
+                  onPressed: enabled ? () => _goTo(target) : null,
+                  icon: icon,
+                ),
+              ),
           ],
         ),
         Align(
