@@ -216,6 +216,19 @@ class _GameHomeState extends State<GameHome> {
     _refreshDailyProgress();
   }
 
+  Future<void> _openDailyMissions(DailyProgressController controller) async {
+    final action = await showDailyMissions(context, controller);
+    if (!mounted) return;
+    switch (action) {
+      case DailyMissionAction.sudoku:
+        await _play();
+      case DailyMissionAction.ranked:
+        await _chooseRankedMission();
+      case null:
+        break;
+    }
+  }
+
   Future<void> _chooseRankedMission() async {
     final game = await showModalBottomSheet<ScoreGame>(
       context: context,
@@ -256,27 +269,28 @@ class _GameHomeState extends State<GameHome> {
     final cubeApi = context.watch<CubeSolveApi?>();
     final today = DateTime.now();
     final progress = _progress;
-    final daily = switch (_dailyProgress) {
-      final controller? => DailyProgressSection(
-        controller: controller,
-        title: 'Nhiệm vụ hôm nay',
-        builder: (snapshot) => DailyMissions(
-          progress: snapshot,
-          onSudoku: _play,
-          onRanked: _chooseRankedMission,
-        ),
-      ),
-      null => _DailyChallenge(
-        completed: progress?.practicedOn(today) ?? false,
-        onPlay: auth.busy
-            ? null
-            : () => _play(difficulty: SudokuDifficulty.medium),
-      ),
-    };
+    final daily = _dailyProgress == null
+        ? _DailyChallenge(
+            completed: progress?.practicedOn(today) ?? false,
+            onPlay: auth.busy
+                ? null
+                : () => _play(difficulty: SudokuDifficulty.medium),
+          )
+        : null;
     final practice = _practice(today, progress);
     return Scaffold(
       appBar: AppBar(
         actions: [
+          if (_dailyProgress case final controller? when _destination == 0)
+            IconButton(
+              tooltip: 'Nhiệm vụ hôm nay',
+              onPressed: () => _openDailyMissions(controller),
+              style: IconButton.styleFrom(
+                minimumSize: const Size.square(NeuroTheme.touch),
+                foregroundColor: NeuroTheme.primary,
+              ),
+              icon: const Icon(Icons.assignment_outlined),
+            ),
           if (_destination == 0 && _chat != null)
             ListenableBuilder(
               listenable: _chat!,
@@ -346,7 +360,7 @@ class _GameHomeState extends State<GameHome> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          if (wide)
+                          if (wide && daily != null)
                             Row(
                               crossAxisAlignment: CrossAxisAlignment.center,
                               children: [
@@ -356,12 +370,13 @@ class _GameHomeState extends State<GameHome> {
                               ],
                             )
                           else
-                            daily,
+                            ?daily,
                           if (_rewards case final rewards?) ...[
-                            const SizedBox(height: 16),
+                            if (daily != null) const SizedBox(height: 16),
                             RewardsPanel(controller: rewards),
                           ],
-                          const SizedBox(height: 24),
+                          if (daily != null || _rewards != null)
+                            const SizedBox(height: 24),
                           _SkillLibrary(
                             onSudoku: auth.busy ? null : _play,
                             matches: _matches,
@@ -371,7 +386,10 @@ class _GameHomeState extends State<GameHome> {
                             onPuzzle: () => _openGame(ScoreGame.puzzle),
                             onCaro: () => _openGame(ScoreGame.caro),
                           ),
-                          if (!wide) ...[const SizedBox(height: 16), practice],
+                          if (!wide || daily == null) ...[
+                            const SizedBox(height: 16),
+                            practice,
+                          ],
                           if (auth.message case final message?) ...[
                             const SizedBox(height: 12),
                             Semantics(liveRegion: true, child: Text(message)),

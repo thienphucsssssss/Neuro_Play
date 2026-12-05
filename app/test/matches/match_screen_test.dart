@@ -44,18 +44,54 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Thách đấu Sudoku'), findsNothing);
     expect(find.text('Thách đấu 1 đấu 1'), findsNothing);
-    final daily = find.widgetWithText(ListTile, 'Giải một ván Sudoku');
+    final missionButton = find.byTooltip('Nhiệm vụ hôm nay');
+    final sudokuMission = find.text('Giải một ván Sudoku');
+    final rankedMission = find.text('Hoàn thành một ván Xếp hình hoặc Caro');
     final library = find.text('Chơi theo kỹ năng');
     final progress = find.text('Tiến độ Sudoku trên thiết bị');
-    expect(tester.getSize(daily).height, greaterThanOrEqualTo(48));
+    expect(sudokuMission, findsNothing);
+    expect(rankedMission, findsNothing);
     expect(
-      tester.getTopLeft(daily).dy,
-      lessThan(tester.getTopLeft(library).dy),
+      tester.getSize(missionButton).shortestSide,
+      greaterThanOrEqualTo(48),
     );
     expect(
       tester.getTopLeft(library).dy,
       lessThan(tester.getTopLeft(progress).dy),
     );
+
+    await tester.tap(missionButton);
+    await tester.pumpAndSettle();
+    expect(find.text('0/2'), findsOneWidget);
+    expect(sudokuMission, findsOneWidget);
+    expect(rankedMission, findsOneWidget);
+    final closeMissions = find.byTooltip('Đóng nhiệm vụ');
+    expect(
+      tester.getSize(closeMissions).shortestSide,
+      greaterThanOrEqualTo(48),
+    );
+    await tester.tap(closeMissions);
+    await tester.pumpAndSettle();
+    expect(sudokuMission, findsNothing);
+
+    await tester.tap(missionButton);
+    await tester.pumpAndSettle();
+    await tester.tap(rankedMission);
+    await tester.pumpAndSettle();
+    expect(find.text('Xếp hình · Xếp hạng'), findsOneWidget);
+    expect(find.text('Cờ Caro · Xếp hạng'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(sudokuMission, findsNothing);
+
+    await tester.tap(missionButton);
+    await tester.pumpAndSettle();
+    await tester.tap(sudokuMission);
+    await tester.pumpAndSettle();
+    expect(find.text('Chọn độ khó'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(sudokuMission, findsNothing);
 
     final notice = find.text('1 lời mời thách đấu');
     await tester.ensureVisible(notice);
