@@ -1,0 +1,9 @@
+CREATE TABLE IF NOT EXISTS reward_events (
+  user_id BIGINT UNSIGNED NOT NULL,
+  event_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  delta INT NOT NULL,
+  receipt JSON NOT NULL,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (user_id, event_key),
+  FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB;

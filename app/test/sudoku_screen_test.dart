@@ -1,8 +1,14 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_tri_tue/auth/auth_models.dart';
 import 'package:game_tri_tue/core/neuro_theme.dart';
 import 'package:game_tri_tue/core/practice_progress.dart';
+import 'package:game_tri_tue/core/rewards_api.dart';
+import 'package:game_tri_tue/core/rewards_panel.dart';
 import 'package:game_tri_tue/sudoku/sudoku_api.dart';
+import 'package:game_tri_tue/sudoku/sudoku_coach.dart';
 import 'package:game_tri_tue/sudoku/sudoku_puzzle.dart';
 import 'package:game_tri_tue/sudoku/sudoku_screen.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +16,93 @@ import 'package:material_ui/material_ui.dart';
 import 'support/sudoku_fixture.dart';
 
 void main() {
+  testWidgets(
+    'check-in grants points and Sudoku reveals only an unlocked hint',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(410, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final api = _RewardsFixture();
+      final rewards = RewardsController(api, authorizeSudoku);
+      await rewards.refresh();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SudokuScreen(
+            api: api,
+            rewards: rewards,
+            authorize: authorizeSudoku,
+            initialDifficulty: SudokuDifficulty.easy,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final button = find.text('Gợi ý · 5 điểm');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.text('Xem số'), findsNothing);
+      await tester.tap(find.text('Điểm danh +10'));
+      await tester.pump();
+      expect(find.byIcon(Icons.auto_awesome), findsNWidgets(5));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.auto_awesome), findsNothing);
+      expect(rewards.balance, 10);
+      expect(find.text('Đã điểm danh hôm nay'), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pump();
+      expect(find.text('Đang mở gợi ý…'), findsOneWidget);
+      expect(find.text('Xem số'), findsNothing);
+      expect(
+        tester.widget<PopScope<void>>(find.byType(PopScope<void>)).canPop,
+        isFalse,
+      );
+      api.confirm();
+      await tester.pumpAndSettle();
+      final retry = find.text('Thử lại gợi ý');
+      expect(retry, findsOneWidget);
+      expect(find.text('Xem số'), findsNothing);
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(rewards.balance, 5);
+      expect(find.text('Xem số'), findsOneWidget);
+      await tester.ensureVisible(find.text('Xem lại gợi ý'));
+      await tester.tap(find.text('Xem lại gợi ý'));
+      await tester.pumpAndSettle();
+      expect(api.hintRequests, 3);
+      expect(rewards.balance, 5);
+      await tester.pumpWidget(const SizedBox.shrink());
+      rewards.dispose();
+    },
+  );
+
+  testWidgets('reduced motion still announces the check-in without sparks', (
+    tester,
+  ) async {
+    final rewards = RewardsController(_RewardsFixture(), authorizeSudoku);
+    await rewards.refresh();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(
+            disableAnimations: true,
+            size: Size(800, 600),
+          ),
+          child: Scaffold(body: RewardsPanel(controller: rewards)),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Điểm danh +10'));
+    await tester.pump();
+    expect(find.text('+10 điểm thưởng'), findsOneWidget);
+    expect(find.byIcon(Icons.auto_awesome), findsNothing);
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+    rewards.dispose();
+  });
+
   testWidgets('loads, retries, and confirms before discarding notes', (
     tester,
   ) async {
@@ -136,10 +229,11 @@ void main() {
       final cell = find.byKey(ValueKey('sudoku-cell-$blank'));
       await tester.tap(cell);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('AI Coach'));
+      final paidHint = find.text('Gợi ý · 5 điểm');
+      await tester.ensureVisible(paidHint);
+      await tester.tap(paidHint);
       await tester.pumpAndSettle();
-      expect(find.text('Gợi ý trên thiết bị'), findsOneWidget);
-      expect(find.textContaining('Đối chiếu'), findsWidgets);
+      expect(find.text('Xem số'), findsNothing);
 
       await tester.ensureVisible(find.text('Phóng to'));
       await tester.tap(find.text('Phóng to'));
@@ -176,4 +270,88 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+}
+
+final class _RewardsFixture implements SudokuApi, SudokuCoachApi, RewardsApi {
+  final _games = FakeSudokuApi();
+  final _unlock = Completer<void>();
+  int balance = 0;
+  bool claimed = false;
+  int hintRequests = 0;
+
+  void confirm() => _unlock.complete();
+
+  @override
+  Future<RewardStatus> rewards(String token) async => (
+    localDate: '2026-12-05',
+    nextCheckInAt: DateTime.utc(2026, 12, 5),
+    balance: balance,
+    streak: claimed ? 1 : 0,
+    claimedToday: claimed,
+    checkInPoints: claimed ? 0 : 10,
+    hintCost: 5,
+    days: const <RewardDay>[],
+    nextBonusDay: 3,
+  );
+
+  @override
+  Future<RewardClaim> checkIn(String token, String localDate) async {
+    claimed = true;
+    balance = 10;
+    return (status: await rewards(token), awarded: 10, bonusPoints: 0);
+  }
+
+  @override
+  Future<OpenedSudokuHint> explainSudoku(
+    String token,
+    String sessionId,
+    SudokuHint hint,
+    CancelToken cancel,
+  ) async {
+    hintRequests++;
+    if (hintRequests <= 2) {
+      if (balance < 5) throw InsufficientRewardPoints(balance);
+      await _unlock.future;
+      balance -= 5;
+      throw const AuthRequestException('Mất phản hồi');
+    }
+    return (
+      step: hint.toJson(),
+      explanation: (fromAi: false, text: 'Đối chiếu các ô.'),
+      balance: balance,
+    );
+  }
+
+  @override
+  Future<SudokuPuzzle> newSudoku(
+    String token,
+    SudokuDifficulty difficulty,
+  ) async {
+    final givens = <int>{
+      for (var i = 1; i < 9; i++) ...[i, i * 9],
+    };
+    for (var i = 1; givens.length < difficulty.clues; i++) {
+      givens.add(i);
+    }
+    final board = [
+      for (var i = 0; i < 81; i++) givens.contains(i) ? solvedSudoku[i] : 0,
+    ];
+    return SudokuPuzzle.fromJson({
+      'sessionId': '1',
+      'difficulty': difficulty.name,
+      'elapsedSec': 0,
+      'puzzle': board,
+    });
+  }
+
+  @override
+  Future<SudokuMoveReceipt> moveSudoku(String token, SudokuMove move) =>
+      _games.moveSudoku(token, move);
+
+  @override
+  Future<SudokuResult> submitSudoku(
+    String token,
+    String sessionId,
+    List<int> board,
+  ) => _games.submitSudoku(token, sessionId, board);
 }

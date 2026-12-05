@@ -48,7 +48,7 @@ let fixtureNumber = 0;
 let schemaReady = false;
 
 before(async () => {
-  for (const file of ['001_initial.sql', '002_auth_sessions.sql', '003_sudoku_progress.sql', '004_ranked_games.sql']) {
+  for (const file of ['001_initial.sql', '002_auth_sessions.sql', '003_sudoku_progress.sql', '004_ranked_games.sql', '007_reward_events.sql']) {
     const sql = await readFile(new URL(`../sql/${file}`, import.meta.url), 'utf8');
     await pool.query(sql);
   }
@@ -317,7 +317,65 @@ test('logout with a previously rotated refresh token revokes only that session w
   assert.equal(unaffected.status, 200);
 });
 
-test('Sudoku Coach verifies ownership, board revision, proof and request budget', async (context) => {
+test('check-in is account-scoped and simultaneous requests award only once', async (context) => {
+  const { request } = await startApi(context);
+  const player = await rankedPlayer(context, request);
+  const second = await rankedPlayer(context, request);
+  const path = '/api/rewards';
+  assert.equal((await request(path)).status, 401);
+  const initialResponse = await player.call(path);
+  assert.equal(initialResponse.status, 200);
+  assert.equal(initialResponse.headers.get('cache-control'), 'no-store');
+  const { localDate, balance, streak } = await initialResponse.json();
+  assert.deepEqual([balance, streak], [0, 0]);
+  const stale = await player.call(path + '/check-in', { localDate: '2000-01-01' });
+  assert.equal(stale.status, 409);
+  assert.equal((await stale.json()).status.localDate, localDate);
+  const claims = await Promise.all([1, 2].map(() => player.call(path + '/check-in', { localDate })));
+  for (const response of claims) assert.equal(response.status, 200);
+  const states = await Promise.all(claims.map((response) => response.json()));
+  assert.deepEqual(states.map((state) => state.claim.awarded).sort((a, b) => a - b), [0, 10]);
+  for (const state of states) assert.deepEqual([state.balance, state.streak, state.claimedToday], [10, 1, true]);
+  assert.equal((await (await second.call(path)).json()).balance, 0);
+  const [rows] = await pool.execute('SELECT event_key, delta FROM reward_events WHERE user_id = ?', [player.user.id]);
+  assert.deepEqual(rows, [{ event_key: `checkin:${localDate}`, delta: 10 }]);
+});
+
+test('check-in gives the day-three bonus and resets a broken streak without losing points', async (context) => {
+  const { request } = await startApi(context);
+  const continuing = await rankedPlayer(context, request);
+  const returning = await rankedPlayer(context, request);
+  const path = '/api/rewards';
+  const { localDate } = await (await continuing.call(path)).json();
+  const priorDate = (days) => new Date(Date.parse(localDate) - days * 86400000).toISOString().slice(0, 10);
+  for (const [player, priorDays] of [[continuing, [2, 1]], [returning, [3, 2]]]) {
+    for (const [index, days] of priorDays.entries()) {
+      await pool.execute('INSERT INTO reward_events (user_id, event_key, delta, receipt) VALUES (?, ?, 10, ?)',
+        [player.user.id, `checkin:${priorDate(days)}`, JSON.stringify({ streak: index + 1, bonusPoints: 0 })]);
+    }
+  }
+  const [latest, restarted] = await Promise.all([continuing, returning].map(async (player) =>
+    (await player.call(path + '/check-in', { localDate })).json()));
+  assert.deepEqual([latest.streak, latest.balance, latest.claim.bonusPoints], [3, 45, 15]);
+  assert.deepEqual([restarted.streak, restarted.balance, restarted.claim.bonusPoints], [1, 30, 0]);
+});
+
+function coachProof(puzzle) {
+  for (const [targetCell, value] of puzzle.entries()) {
+    if (value !== 0) continue;
+    const row = Math.floor(targetCell / 9);
+    const col = targetCell % 9;
+    const seen = new Set(puzzle.filter((_, cell) => Math.floor(cell / 9) === row ||
+      cell % 9 === col || Math.floor(cell / 27) === Math.floor(row / 3) && Math.floor(cell % 9 / 3) === Math.floor(col / 3)));
+    const candidates = Array.from({ length: 9 }, (_, i) => i + 1).filter((i) => !seen.has(i));
+    const step = { technique: candidates.length === 1 ? 'nakedSingle' : 'candidates', targetCell, candidates };
+    assert.ok(validateCoachStep(puzzle, step));
+    return step;
+  }
+  throw new Error('Generated Sudoku has no empty cells');
+}
+
+test('Sudoku Coach verifies ownership and proof, then charges once per revision', async (context) => {
   let calls = 0;
   const coach = makeSudokuCoach(async ({ choices }) => {
     calls++;
@@ -325,39 +383,58 @@ test('Sudoku Coach verifies ownership, board revision, proof and request budget'
   });
   const { request, auth } = await startApi(context, createApp({ pool, jwtSecrets, coach }));
   const [owner, outsider] = [credentials(), credentials()];
-  await register(auth, owner);
+  const user = await register(auth, owner);
   await register(auth, outsider);
   const { accessToken } = await login(auth, owner);
   const other = await login(auth, outsider);
   const { sessionId, puzzle } = await (await request('/api/games/sudoku/new', {
     accessToken, body: { difficulty: 'easy' },
   })).json();
-  const proofs = puzzle.flatMap((value, targetCell) => value ? [] :
-    Array.from({ length: 9 }, (_, digit) => ({
-      technique: 'nakedSingle', targetCell, candidates: [digit + 1],
-    })).filter((step) => validateCoachStep(puzzle, step)));
-  let found = proofs[0];
-  if (!found) {
-    const targetCell = puzzle.indexOf(0);
-    const row = Math.floor(targetCell / 9);
-    const col = targetCell % 9;
-    const seen = new Set(puzzle.filter((_, cell) => Math.floor(cell / 9) === row ||
-      cell % 9 === col || Math.floor(cell / 27) === Math.floor(row / 3) && Math.floor(cell % 9 / 3) === Math.floor(col / 3)));
-    found = { technique: 'candidates', targetCell, candidates: Array.from({ length: 9 }, (_, i) => i + 1).filter((i) => !seen.has(i)) };
-  }
+  const found = coachProof(puzzle);
   const path = '/api/games/sudoku/coach';
   const body = { sessionId, moveNo: 0, ...found };
   assert.equal((await request(path, { body })).status, 401);
   assert.equal((await request(path, { body, accessToken: other.accessToken })).status, 404);
   assert.equal((await request(path, { body: { ...body, moveNo: 1 }, accessToken })).status, 409);
   assert.equal((await request(path, { body: { ...body, targetCell: puzzle.findIndex(Boolean) }, accessToken })).status, 422);
-  for (let count = 0; count < 8; count++) {
+  const denied = await request(path, { body, accessToken });
+  assert.equal(denied.status, 409);
+  assert.equal((await denied.json()).code, 'insufficient_reward_points');
+  const { localDate } = await (await request('/api/rewards', { accessToken })).json();
+  assert.equal((await request('/api/rewards/check-in', { body: { localDate }, accessToken })).status, 200);
+  const pair = await Promise.all([1, 2].map(async () => (await request(path, { body, accessToken })).json()));
+  assert.deepEqual(pair.map((result) => result.charged).sort((a, b) => a - b), [0, 5]);
+  for (const result of pair) assert.deepEqual([result.balance, result.hint.targetCell], [5, found.targetCell]);
+  for (let count = 0; count < 5; count++) {
     const response = await request(path, { body, accessToken });
     assert.equal(response.status, 200);
-    assert.equal((await response.json()).source, 'ai');
+    const result = await response.json();
+    assert.deepEqual([result.source, result.charged, result.balance], ['ai', 0, 5]);
   }
+  const [debits] = await pool.execute('SELECT event_key, delta FROM reward_events WHERE user_id = ? AND delta < 0', [user.id]);
+  assert.deepEqual(debits, [{ event_key: `sudoku:${sessionId}:0`, delta: -5 }]);
   assert.equal(calls, 1);
   assert.equal((await request(path, { body, accessToken })).status, 429);
+});
+
+test('two Sudoku boards cannot spend the same last five points', async (context) => {
+  const coach = makeSudokuCoach(async () => { throw new Error('Provider unavailable'); });
+  const { request } = await startApi(context, createApp({ pool, jwtSecrets, coach }));
+  const player = await rankedPlayer(context, request);
+  const { localDate } = await (await player.call('/api/rewards')).json();
+  await player.call('/api/rewards/check-in', { localDate });
+  const games = await Promise.all([1, 2, 3].map(() => rankedNew(player.call, 'sudoku', { difficulty: 'easy' })));
+  const hint = ({ sessionId, puzzle }) => player.call('/api/games/sudoku/coach', { sessionId, moveNo: 0, ...coachProof(puzzle) });
+  const first = await (await hint(games[0])).json();
+  assert.deepEqual([first.source, first.charged, first.balance], ['local', 5, 5]);
+  const results = await Promise.all(games.slice(1).map(hint));
+  assert.deepEqual(results.map((response) => response.status).sort(), [200, 409]);
+  const accepted = await results.find((response) => response.ok).json();
+  assert.deepEqual([accepted.source, accepted.charged, accepted.balance], ['local', 5, 0]);
+  const replay = await (await hint(games[0])).json();
+  assert.deepEqual([replay.source, replay.charged, replay.balance], ['local', 0, 0]);
+  const [rows] = await pool.execute('SELECT delta FROM reward_events WHERE user_id = ? AND delta < 0', [player.user.id]);
+  assert.deepEqual(rows.map((row) => row.delta), [-5, -5]);
 });
 
 test('Sudoku creates an active puzzle with its own authenticated user and a reproducible server seed', async (context) => {

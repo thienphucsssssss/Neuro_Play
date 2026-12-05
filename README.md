@@ -38,7 +38,7 @@ Vào **Trang chủ → Sudoku → Thách đấu 1 đấu 1** để mời theo t�
 
 Mở **Tin nhắn** trên thanh Trang chủ và chọn **Tin nhắn mới** để nhập tên tài khoản đối phương. Hộp thư hiện tin gần nhất, trạng thái online, giờ gửi và số tin chưa đọc. Mở cuộc trò chuyện để đọc tin. Nếu mất phản hồi khi gửi, dùng **Thử lại** trên tin đang chờ. [Kế hoạch Tuần 10](docs/week-10-realtime-chat-plan.md)
 
-Trong bàn Sudoku chơi đơn, chọn **AI Coach** để xem bước suy luận dưới lưới. Dùng **Xem số** để xem số của một bước chắc chắn. Từ màn chọn độ khó, chọn **Quét đề Sudoku** để chụp hoặc chọn ảnh đề in 9×9, căn vùng cắt rồi sửa những ô cần kiểm tra. **Xem lời giải** chỉ mở khi đề có đúng một nghiệm. Ảnh được xử lý trên Android và đề chụp không ghi điểm. [Kế hoạch Tuần 11](docs/week-11-ai-coach-sudoku-ocr-plan.md)
+Trong bàn Sudoku chơi đơn, chọn **Gợi ý · 5 điểm** để mở bước suy luận dưới lưới. Với bước chắc chắn, **Xem số** dùng cùng lượt đã mở. Nhận điểm ở **Trang chủ → Điểm danh** hoặc từ bảng điểm danh trong ván. Từ màn chọn độ khó, chọn **Quét đề Sudoku** để chụp hoặc chọn ảnh đề in 9×9, căn vùng cắt rồi sửa những ô cần kiểm tra. **Xem lời giải** chỉ mở khi đề có đúng một nghiệm. Ảnh được xử lý trên Android và đề chụp không ghi điểm. [Kế hoạch Tuần 11](docs/week-11-ai-coach-sudoku-ocr-plan.md)
 
 Để bật diễn giải AI qua GroqCloud, thêm `COACH_LLM_KEY` vào `server/.env` rồi khởi động lại Node.js. Mặc định máy chủ dùng endpoint Chat Completions của GroqCloud với `openai/gpt-oss-20b`. Có thể đặt `COACH_LLM_MODEL` để đổi model hoặc cấu hình cả `COACH_LLM_URL` và `COACH_LLM_MODEL` cho một endpoint khác. Máy chủ gửi kỹ thuật và hai lựa chọn diễn giải tiếng Việt đã kiểm tra để mô hình chọn. Gợi ý dự phòng vẫn dùng được khi thiếu khóa hoặc dịch vụ gặp lỗi.
 
@@ -55,6 +55,7 @@ SOURCE server/sql/003_sudoku_progress.sql;
 SOURCE server/sql/004_ranked_games.sql;
 SOURCE server/sql/005_realtime_matches.sql;
 SOURCE server/sql/006_direct_chat.sql;
+SOURCE server/sql/007_reward_events.sql;
 ```
 
 Lệnh `SOURCE` dùng đường dẫn tương đối với thư mục mở MySQL client. Tạo tài khoản ứng dụng với quyền `SELECT`, `INSERT`, `UPDATE`, `DELETE` trên database này. Sao chép `server/.env.example` thành `server/.env` nếu chưa có file cấu hình, rồi điền host, cổng và thông tin tài khoản. Kiểm tra kết nối và dữ liệu mẫu bằng `npm.cmd run db:check` trong `server/`.
@@ -62,6 +63,8 @@ Lệnh `SOURCE` dùng đường dẫn tương đối với thư mục mở MySQL
 Nếu nâng từ Tuần 8, nạp `005_realtime_matches.sql` bằng tài khoản quản trị trước khi khởi động máy chủ mới. Các tài khoản hiện có bắt đầu với ELO 1000. Với các bản cũ hơn, nạp mọi migration còn thiếu theo thứ tự. Đề Sudoku Tuần 3 vẫn tái tạo được và cần mở ván mới để nhận điểm. Lịch sử Xếp hình và Caro bắt đầu từ các ván Xếp hạng Tuần 6.
 
 Khi nâng từ Tuần 9, nạp `006_direct_chat.sql` để tạo bảng hộp thư và tin nhắn.
+
+Khi cập nhật bản có điểm danh, nạp `007_reward_events.sql` bằng tài khoản quản trị trước khi khởi động máy chủ.
 
 Tạo hai khóa khác nhau bằng cách chạy lệnh sau hai lần rồi điền vào `JWT_ACCESS_SECRET` và `JWT_REFRESH_SECRET` trong `server/.env`.
 

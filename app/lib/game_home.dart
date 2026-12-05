@@ -10,6 +10,8 @@ import 'chat/chat_inbox_screen.dart';
 import 'core/neuro_theme.dart';
 import 'core/practice_progress.dart';
 import 'core/practice_widgets.dart';
+import 'core/rewards_api.dart';
+import 'core/rewards_panel.dart';
 import 'games/ranked/ranked_screen.dart';
 import 'games/rubik/cube_entry_screen.dart';
 import 'games/rubik/cube_solve_api.dart';
@@ -44,6 +46,7 @@ class _GameHomeState extends State<GameHome> {
   late final PracticeStore _store;
   MatchController? _matches;
   ChatController? _chat;
+  RewardsController? _rewards;
   late Future<void> _load;
   Future<void> _writes = Future<void>.value();
   PracticeProgress? _progress;
@@ -57,6 +60,15 @@ class _GameHomeState extends State<GameHome> {
   void initState() {
     super.initState();
     final auth = context.read<AuthController>();
+    if (widget.sudokuApi case final RewardsApi api) {
+      final rewards = _rewards = RewardsController(
+        api,
+        auth.requestWithSession,
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(rewards.refresh());
+      });
+    }
     if (context.read<MatchApi?>() case final api?) {
       final matches = _matches = MatchController(api, auth);
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -76,6 +88,7 @@ class _GameHomeState extends State<GameHome> {
         _matches?.setForeground(true);
         _chat?.setForeground(true);
         unawaited(auth.reloadProfile());
+        if (_rewards case final rewards?) unawaited(rewards.refresh());
         setState(() {});
       },
       onHide: () => _chat?.setForeground(false),
@@ -91,6 +104,7 @@ class _GameHomeState extends State<GameHome> {
     _lifecycle.dispose();
     _matches?.dispose();
     _chat?.dispose();
+    _rewards?.dispose();
     super.dispose();
   }
 
@@ -137,6 +151,7 @@ class _GameHomeState extends State<GameHome> {
           builder: (_) => SudokuScreen(
             api: widget.sudokuApi,
             authorize: auth.requestWithSession,
+            rewards: _rewards,
             initialDifficulty: difficulty,
             recordPractice: _record,
             challengeEntry: switch (_matches) {
@@ -148,6 +163,7 @@ class _GameHomeState extends State<GameHome> {
       );
     } finally {
       _openingSudoku = false;
+      if (mounted && _rewards != null) unawaited(_rewards!.refresh());
     }
   }
 
@@ -280,6 +296,10 @@ class _GameHomeState extends State<GameHome> {
                             )
                           else
                             daily,
+                          if (_rewards case final rewards?) ...[
+                            const SizedBox(height: 16),
+                            RewardsPanel(controller: rewards),
+                          ],
                           const SizedBox(height: 24),
                           _SkillLibrary(
                             onSudoku: auth.busy ? null : _play,
@@ -357,7 +377,7 @@ class _GameHomeState extends State<GameHome> {
           Text(
             progress.streak(today) == 0
                 ? 'Bắt đầu chuỗi luyện tập'
-                : '${progress.streak(today)} ngày liên tiếp',
+                : 'Chuỗi luyện Sudoku · ${progress.streak(today)} ngày',
             style: Theme.of(context).textTheme.headlineSmall,
           ),
           const SizedBox(height: 12),

@@ -11,6 +11,7 @@ import '../scores/competition_api.dart';
 import '../sudoku/sudoku_api.dart';
 import '../sudoku/sudoku_coach.dart';
 import '../sudoku/sudoku_puzzle.dart';
+import 'rewards_api.dart';
 
 class ApiClient
     implements
@@ -18,6 +19,7 @@ class ApiClient
         SudokuApi,
         SudokuRecommendationApi,
         SudokuCoachApi,
+        RewardsApi,
         CompetitionApi,
         CubeSolveApi,
         MatchApi,
@@ -35,7 +37,7 @@ class ApiClient
   );
 
   @override
-  Future<CoachExplanation> explainSudoku(
+  Future<OpenedSudokuHint> explainSudoku(
     String token,
     String sessionId,
     SudokuHint hint,
@@ -46,19 +48,74 @@ class ApiClient
       data: {'sessionId': sessionId, ...hint.toJson()},
       options: Options(
         headers: {'Authorization': 'Bearer $token'},
-        receiveTimeout: const Duration(seconds: 6),
+        receiveTimeout: const Duration(seconds: 8),
+        validateStatus: (status) => status == 200 || status == 409,
       ),
       cancelToken: cancel,
     );
+    if (response.statusCode == 409) {
+      if (response.data case {
+        'code': 'insufficient_reward_points',
+        'balance': final int balance,
+      }) {
+        throw InsufficientRewardPoints(balance);
+      }
+      throw AuthRequestException(
+        response.data?['error'] as String? ?? 'Bàn Sudoku đã thay đổi.',
+        statusCode: 409,
+      );
+    }
     if (response.data
-        case {'source': final String source, 'explanation': final String text}
+        case {
+          'source': final String source,
+          'explanation': final String text,
+          'hint': final Map<String, dynamic> step,
+          'balance': final int balance,
+        }
         when (source == 'ai' || source == 'local') &&
             text.isNotEmpty &&
             text.length <= 400) {
-      return (text: text, fromAi: source == 'ai');
+      return (
+        step: step,
+        explanation: (text: text, fromAi: source == 'ai'),
+        balance: balance,
+      );
     }
     throw const FormatException('Invalid Sudoku coach response');
   });
+
+  @override
+  Future<RewardStatus> rewards(String token) =>
+      _authorizedJson('/api/rewards', token, decodeRewardStatus);
+
+  @override
+  Future<RewardClaim> checkIn(String token, String localDate) => _request(
+    () async {
+      final response = await _http.post<Map<String, dynamic>>(
+        '/api/rewards/check-in',
+        data: {'localDate': localDate},
+        options: Options(
+          headers: {'Authorization': 'Bearer $token'},
+          validateStatus: (status) => status == 200 || status == 409,
+        ),
+      );
+      final data = response.data;
+      if (data case {'status': final Map<String, dynamic> status}
+          when response.statusCode == 409) {
+        return (status: decodeRewardStatus(status), awarded: 0, bonusPoints: 0);
+      }
+      if (data case {
+        'claim': {'awarded': final int awarded, 'bonusPoints': final int bonus},
+      }) {
+        return (
+        status: decodeRewardStatus(data),
+          awarded: awarded,
+          bonusPoints: bonus,
+        );
+      }
+      throw const FormatException('Invalid check-in receipt');
+    },
+  );
 
   @override
   Future<ChatInbox> inbox(String token, {String? cursor}) => _authorizedJson(
