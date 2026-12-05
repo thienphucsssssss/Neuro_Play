@@ -21,6 +21,7 @@ class ApiClient
         SudokuCoachApi,
         RewardsApi,
         CompetitionApi,
+        CaroReplayApi,
         CubeSolveApi,
         MatchApi,
         EloLeaderboardApi,
@@ -108,7 +109,7 @@ class ApiClient
         'claim': {'awarded': final int awarded, 'bonusPoints': final int bonus},
       }) {
         return (
-        status: decodeRewardStatus(data),
+          status: decodeRewardStatus(data),
           awarded: awarded,
           bonusPoints: bonus,
         );
@@ -317,6 +318,14 @@ class ApiClient
     ScoreHistoryPage.fromJson,
     query: {'page': page, if (game != null) 'game': game.name},
   );
+
+  @override
+  Future<CaroReplayRecord> caroReplay(String token, String sessionId) =>
+      _authorizedJson(
+        '/api/games/caro/sessions/$sessionId/replay',
+        token,
+        CaroReplayRecord.fromJson,
+      );
 
   Future<T> _authorizedJson<T>(
     String path,

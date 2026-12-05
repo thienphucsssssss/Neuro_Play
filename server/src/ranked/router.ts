@@ -7,7 +7,7 @@ import { createCaroComputer } from './computer.ts';
 import type { CaroComputer } from './computer.ts';
 import { isDifficulty, isSessionId } from './rules.ts';
 import type { Difficulty, RankedGame } from './rules.ts';
-import { applyRankedMove, startRanked, submitRanked } from './store.ts';
+import { applyRankedMove, caroReplay, startRanked, submitRanked } from './store.ts';
 
 function isBody(value: unknown, ...keys: string[]): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value) &&
@@ -40,6 +40,15 @@ export function createRankedRouter(
     response.set('Cache-Control', 'no-store');
     next();
   });
+
+  if (game === 'caro') {
+    router.get('/sessions/:sessionId/replay', authenticate, async (request, response) => {
+      const { sessionId } = request.params;
+      if (!isSessionId(sessionId)) return response.status(400).json(invalid);
+      const user: UserProfile = response.locals.user;
+      return response.json(await caroReplay(pool, user.id, sessionId));
+    });
+  }
 
   router.post('/new', authenticate, json, async (request, response) => {
     const body: unknown = request.body;

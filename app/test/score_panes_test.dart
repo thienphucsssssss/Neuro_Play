@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:game_tri_tue/auth/auth_controller.dart';
 import 'package:game_tri_tue/auth/auth_models.dart';
 import 'package:game_tri_tue/core/neuro_theme.dart';
+import 'package:game_tri_tue/games/caro/caro_board.dart';
 import 'package:game_tri_tue/scores/competition_api.dart';
 import 'package:game_tri_tue/scores/leaderboard_pane.dart';
 import 'package:game_tri_tue/scores/profile_pane.dart';
@@ -83,6 +84,8 @@ void main() {
     final detail = find.textContaining('Hòa · 225 nước');
     await tester.ensureVisible(detail);
     expect(detail, findsOneWidget);
+    expect(find.text('Chưa có dữ liệu xem lại'), findsOneWidget);
+    expect(find.text('Xem lại ván'), findsNothing);
     expect(find.textContaining('Lịch sử điểm'), findsOneWidget);
 
     final puzzle = find.widgetWithText(ChoiceChip, 'Xếp hình');
@@ -92,6 +95,34 @@ void main() {
     expect(api.historyFilter, ScoreGame.puzzle);
     expect(find.text('Chưa có ván đã lưu cho lựa chọn này.'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('profile opens a saved Caro replay and can retry a failed load', (
+    tester,
+  ) async {
+    final api = _Competition()..replayAvailable = true;
+    final auth = await _authenticate();
+    addTearDown(auth.dispose);
+    _smallWindow(tester);
+    await tester.pumpWidget(
+      _page(
+        auth,
+        ProfilePane(api: api, health: const SizedBox(), active: true),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final open = find.text('Xem lại ván');
+    await tester.ensureVisible(open);
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    expect(find.text('Mất kết nối'), findsOneWidget);
+    await tester.tap(find.text('Thử lại'));
+    await tester.pumpAndSettle();
+    expect(find.text('Nước 0 / 2'), findsOneWidget);
+    await tester.tap(find.byTooltip('Về cuối'));
+    await tester.pumpAndSettle();
+    expect(find.text('Nước 2 / 2 · O · Hàng 8, cột 9'), findsOneWidget);
+    expect(api.replayRequests, ['25', '25']);
   });
 }
 
@@ -145,9 +176,24 @@ class _Store implements RefreshTokenStore {
   Future<String?> read() async => null;
 }
 
-class _Competition implements CompetitionApi {
+class _Competition implements CompetitionApi, CaroReplayApi {
   final calls = <(ScoreGame, int, int?)>[];
   ScoreGame? historyFilter;
+  bool replayAvailable = false;
+  final replayRequests = <String>[];
+
+  @override
+  Future<CaroReplayRecord> caroReplay(String token, String sessionId) async {
+    replayRequests.add(sessionId);
+    if (replayRequests.length == 1) {
+      throw const AuthRequestException('Mất kết nối');
+    }
+    return const CaroReplayRecord(
+      difficulty: ScoreDifficulty.easy,
+      outcome: RoundOutcome.draw,
+      moves: [(index: 112, mark: CaroMark.x), (index: 113, mark: CaroMark.o)],
+    );
+  }
 
   @override
   Future<LeaderboardPage> leaderboard(
@@ -215,6 +261,7 @@ class _Competition implements CompetitionApi {
                 moveCount: 225,
                 outcome: RoundOutcome.draw,
                 finishedAt: DateTime.utc(2026, 11, 20),
+                replayAvailable: replayAvailable,
               ),
             ],
       stats: const [],

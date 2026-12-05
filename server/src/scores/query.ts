@@ -23,6 +23,7 @@ interface HistoryRow extends RowDataPacket {
   moveCount: number | string | null;
   outcome: RankedOutcome;
   finishedSeconds: number | string;
+  replayAvailable: number | null;
 }
 
 export function periodStart(period: Period, asOf: number): number | null {
@@ -88,7 +89,11 @@ export async function scoreHistory(pool: Pool, userId: string, game: ScoreGame |
             COALESCE(r.outcome, 'solved') AS outcome, UNIX_TIMESTAMP(gs.finished_at) AS finishedSeconds,
             CASE g.code WHEN 'puzzle' THEN r.move_no
                         WHEN 'caro' THEN 2 * r.move_no - IF(r.computer_cell_index IS NULL, 1, 0)
-                        ELSE NULL END AS moveCount
+                        ELSE NULL END AS moveCount,
+            CASE WHEN g.code = 'caro' THEN (
+              SELECT COUNT(*) = r.move_no AND MIN(t.move_no) = 1 AND MAX(t.move_no) = r.move_no
+              FROM caro_turns AS t WHERE t.session_id = s.session_id
+            ) ELSE NULL END AS replayAvailable
      FROM scores AS s JOIN game_sessions AS gs ON gs.id = s.session_id
      JOIN games AS g ON g.id = s.game_id
      LEFT JOIN ranked_game_progress AS r ON r.session_id = s.session_id
@@ -115,8 +120,9 @@ export async function scoreHistory(pool: Pool, userId: string, game: ScoreGame |
   );
   return {
     entries: rows.slice(0, scorePageSize).map((row) => {
-      const { finishedSeconds, moveCount, ...entry } = row;
+      const { finishedSeconds, moveCount, replayAvailable, ...entry } = row;
       return { ...entry, moveCount: moveCount === null ? null : Number(moveCount),
+        ...(entry.game === 'caro' ? { replayAvailable: Boolean(replayAvailable) } : {}),
         finishedAt: new Date(Number(finishedSeconds) * 1000).toISOString() };
     }),
     stats: stats.map(({ game, played, bestScore, wins }) =>

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/neuro_theme.dart';
 import '../../scores/competition_api.dart';
 import '../caro/caro_grid.dart';
+import '../caro/caro_replay.dart';
 import '../caro/caro_screen.dart';
 import '../caro/caro_zoom.dart';
 import '../game_widgets.dart';
@@ -228,8 +229,11 @@ class _RankedGameScreenState extends State<RankedGameScreen> {
       OutlinedButton(
         onPressed: () => Navigator.of(context).push(
           MaterialPageRoute<void>(
-            builder: (_) =>
-                CaroReplay(moves: _round.caroMoves, winningLine: _winningLine),
+            builder: (_) => CaroReplay(
+              moves: _round.caroMoves,
+              winningLine: _winningLine,
+              summary: '${result.difficulty.label} · ${result.outcome.label}',
+            ),
           ),
         ),
         child: const Text('Xem lại ván'),

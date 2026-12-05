@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../auth/auth_controller.dart';
 import '../core/neuro_theme.dart';
+import '../games/caro/caro_replay.dart';
 import '../games/game_widgets.dart';
 import '../matches/elo_badge.dart';
 import 'competition_api.dart';
@@ -70,6 +71,19 @@ class _ProfilePaneState extends State<ProfilePane> {
     if (mounted) await _pager.refresh();
   }
 
+  void _openReplay(CaroReplayApi api, ScoreHistoryEntry entry) {
+    final auth = context.read<AuthController>();
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => SavedCaroReplay(
+          load: () => auth.requestWithSession(
+            (token) => api.caroReplay(token, entry.sessionId),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _logout(AuthController auth) async {
     final yes = await showModalBottomSheet<bool>(
       context: context,
@@ -105,6 +119,10 @@ class _ProfilePaneState extends State<ProfilePane> {
     final auth = context.watch<AuthController>();
     final user = auth.user;
     if (user == null) return const SizedBox.shrink();
+    final replayApi = switch (widget.api) {
+      final CaroReplayApi api => api,
+      _ => null,
+    };
     return ListenableBuilder(
       listenable: _pager,
       builder: (context, _) => ScorePageScroll(
@@ -162,7 +180,16 @@ class _ProfilePaneState extends State<ProfilePane> {
                 ),
             ],
           ),
-          for (final entry in _pager.rows) _HistoryRow(entry: entry),
+          for (final entry in _pager.rows)
+            _HistoryRow(
+              entry: entry,
+              onReplay:
+                  entry.game == ScoreGame.caro &&
+                      entry.replayAvailable &&
+                      replayApi != null
+                  ? () => _openReplay(replayApi, entry)
+                  : null,
+            ),
           ScoreListStatus(
             pager: _pager,
             empty: 'Chưa có ván đã lưu cho lựa chọn này.',
@@ -180,8 +207,9 @@ class _ProfilePaneState extends State<ProfilePane> {
 }
 
 class _HistoryRow extends StatelessWidget {
-  const _HistoryRow({required this.entry});
+  const _HistoryRow({required this.entry, this.onReplay});
   final ScoreHistoryEntry entry;
+  final VoidCallback? onReplay;
 
   @override
   Widget build(BuildContext context) {
@@ -197,8 +225,21 @@ class _HistoryRow extends StatelessWidget {
       title: Text(
         '${entry.game.label} · ${entry.game.difficultyLabel(entry.difficulty)}',
       ),
-      subtitle: Text(
-        '${scoreNumber(entry.score)} điểm · ${roundTime(Duration(seconds: entry.durationSec))} · $detail\n$date',
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${scoreNumber(entry.score)} điểm · ${roundTime(Duration(seconds: entry.durationSec))} · $detail\n$date',
+          ),
+          if (onReplay case final open?)
+            TextButton.icon(
+              onPressed: open,
+              icon: const Icon(Icons.replay),
+              label: const Text('Xem lại ván'),
+            )
+          else if (entry.game == ScoreGame.caro)
+            const Text('Chưa có dữ liệu xem lại'),
+        ],
       ),
     );
   }

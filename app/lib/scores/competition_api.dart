@@ -1,3 +1,5 @@
+import '../games/caro/caro_board.dart';
+
 enum ScoreGame {
   sudoku('Sudoku'),
   puzzle('Xếp hình'),
@@ -79,6 +81,56 @@ abstract interface class CompetitionApi {
 }
 
 typedef RankedMove = ({String sessionId, int moveNo, int cellIndex});
+
+abstract interface class CaroReplayApi {
+  Future<CaroReplayRecord> caroReplay(String token, String sessionId);
+}
+
+final class CaroReplayRecord {
+  const CaroReplayRecord({
+    required this.difficulty,
+    required this.outcome,
+    required this.moves,
+  });
+
+  factory CaroReplayRecord.fromJson(Map<String, dynamic> json) {
+    final difficulty = _enum(
+      ScoreDifficulty.values,
+      _get<String>(json, 'difficulty'),
+    );
+    final outcome = _enum(RoundOutcome.values, _get<String>(json, 'outcome'));
+    final moves = _items<CaroMove>(
+      json,
+      'moves',
+      (row) => (
+        index: _get<int>(row, 'cellIndex'),
+        mark: _enum(CaroMark.values, _get<String>(row, 'mark')),
+      ),
+    );
+    final used = <int>{};
+    if (outcome == RoundOutcome.solved ||
+        moves.isEmpty ||
+        moves.length > CaroBoard.cellCount ||
+        moves.indexed.any((entry) {
+          final (offset, move) = entry;
+          return move.mark != (offset.isEven ? CaroMark.x : CaroMark.o) ||
+              move.index < 0 ||
+              move.index >= CaroBoard.cellCount ||
+              !used.add(move.index);
+        })) {
+      throw const FormatException('Invalid Caro replay');
+    }
+    return CaroReplayRecord(
+      difficulty: difficulty,
+      outcome: outcome,
+      moves: List.unmodifiable(moves),
+    );
+  }
+
+  final ScoreDifficulty difficulty;
+  final RoundOutcome outcome;
+  final List<CaroMove> moves;
+}
 
 final class RankedStart {
   const RankedStart({
@@ -227,6 +279,7 @@ final class ScoreHistoryEntry {
     required this.moveCount,
     required this.outcome,
     required this.finishedAt,
+    this.replayAvailable = false,
   });
 
   factory ScoreHistoryEntry.fromJson(Map<String, dynamic> json) =>
@@ -243,6 +296,7 @@ final class ScoreHistoryEntry {
         moveCount: _get<int?>(json, 'moveCount'),
         outcome: _enum(RoundOutcome.values, _get<String>(json, 'outcome')),
         finishedAt: DateTime.parse(_get<String>(json, 'finishedAt')),
+        replayAvailable: json['replayAvailable'] == true,
       );
 
   final String sessionId;
@@ -254,6 +308,7 @@ final class ScoreHistoryEntry {
   final int? moveCount;
   final RoundOutcome outcome;
   final DateTime finishedAt;
+  final bool replayAvailable;
 }
 
 final class GameScoreStats {

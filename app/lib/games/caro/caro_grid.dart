@@ -9,6 +9,8 @@ class CaroGrid extends StatelessWidget {
     this.lastMove,
     this.winningLine = const [],
     this.selected,
+    this.reviewPlayed,
+    this.reviewSuggested,
     this.onTap,
     super.key,
   });
@@ -17,6 +19,8 @@ class CaroGrid extends StatelessWidget {
   final int? lastMove;
   final List<int> winningLine;
   final int? selected;
+  final int? reviewPlayed;
+  final int? reviewSuggested;
   final ValueChanged<int>? onTap;
 
   @override
@@ -38,12 +42,16 @@ class CaroGrid extends StatelessWidget {
           final last = index == lastMove;
           final winning = winningLine.contains(index);
           final focused = index == selected;
+          final played = index == reviewPlayed;
+          final suggested = index == reviewSuggested;
           final description = [
             caroCoordinates(index),
             mark?.label ?? 'ô trống',
             if (focused) 'đang chọn',
             if (last) 'nước cuối',
             if (winning) 'chuỗi thắng',
+            if (played) 'Bạn đã đánh',
+            if (suggested) 'Nước đề xuất',
           ].join(', ');
           final action = onTap;
           final tap = action == null || (mark != null && selected == null)
@@ -58,6 +66,10 @@ class CaroGrid extends StatelessWidget {
             child: Material(
               color: winning
                   ? NeuroTheme.successFill
+                  : played
+                  ? NeuroTheme.errorFill
+                  : suggested
+                  ? NeuroTheme.primaryContainer
                   : focused
                   ? NeuroTheme.selected
                   : NeuroTheme.board,
@@ -78,29 +90,42 @@ class CaroGrid extends StatelessWidget {
                     padding: const EdgeInsets.all(1.5),
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        border: focused || last || winning
+                        border:
+                            focused || last || winning || played || suggested
                             ? Border.all(
-                                color: focused
+                                color: played
+                                    ? NeuroTheme.error
+                                    : suggested || focused
                                     ? NeuroTheme.primary
                                     : winning
                                     ? NeuroTheme.success
                                     : NeuroTheme.caro,
-                                width: focused || winning ? 2 : 1.5,
+                                width: focused || winning || played || suggested
+                                    ? 2
+                                    : 1.5,
                               )
                             : null,
                       ),
                       child: Padding(
                         padding: const EdgeInsets.all(2),
-                        child: mark == null
+                        child: mark == null && !played && !suggested
                             ? const SizedBox.expand()
                             : FittedBox(
                                 fit: BoxFit.scaleDown,
                                 child: Icon(
-                                  mark == CaroMark.x
+                                  suggested
+                                      ? mark == null
+                                            ? Icons.star_outline
+                                            : Icons.cancel_outlined
+                                      : played || mark == CaroMark.x
                                       ? Icons.close
                                       : Icons.circle_outlined,
                                   size: 23,
-                                  color: mark == CaroMark.x
+                                  color: played
+                                      ? NeuroTheme.error
+                                      : suggested
+                                      ? NeuroTheme.primary
+                                      : mark == CaroMark.x
                                       ? NeuroTheme.ink
                                       : NeuroTheme.caro,
                                 ),
