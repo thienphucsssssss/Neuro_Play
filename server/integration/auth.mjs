@@ -80,6 +80,51 @@ async function startApi(context, app = createApp({ pool, jwtSecrets })) {
   return { request, auth };
 }
 
+test('practice progress is account scoped and reads only committed, completed rounds', async (context) => {
+  const { request, auth } = await startApi(context);
+  const player = credentials();
+  const other = credentials();
+  const playerUser = await register(auth, player);
+  await register(auth, other);
+  const first = await login(auth, player);
+  const second = await login(auth, other);
+  const path = '/api/practice/progress';
+  assert.equal((await request(path)).status, 401);
+  const read = async (tokens) => {
+    const result = await request(path, { accessToken: tokens.accessToken });
+    assert.equal(result.status, 200);
+    assert.equal(result.headers.get('cache-control'), 'no-store');
+    return result.json();
+  };
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    for (const game of ['sudoku', 'puzzle', 'caro']) {
+      const [[{ id }]] = await connection.execute('SELECT id FROM games WHERE code = ?', [game]);
+      const status = game === 'caro' ? 'active' : 'completed';
+      const [row] = await connection.execute(
+        `INSERT INTO game_sessions (user_id, game_id, difficulty, status, finished_at)
+         VALUES (?, ?, 'easy', ?, CURRENT_TIMESTAMP(3))`, [playerUser.id, id, status]);
+      if (game !== 'puzzle') {
+        await connection.execute(
+          `INSERT INTO scores (session_id, user_id, game_id, difficulty, score, duration_sec, mistakes)
+           VALUES (?, ?, ?, 'easy', 0, 0, 0)`, [row.insertId, playerUser.id, id]);
+      }
+    }
+    assert.deepEqual((await read(first)).tasks.map(task => task.completed), [0, 0]);
+    await connection.commit();
+    const [own, separate] = await Promise.all([read(first), read(second)]);
+    assert.deepEqual(own.tasks.map(task => task.completed), [1, 0]);
+    assert.equal(own.streak, 1);
+    assert.equal(own.badges[0].earnedOn, own.localDate);
+    assert.deepEqual(separate.tasks.map(task => task.completed), [0, 0]);
+    assert.equal(separate.streak, 0);
+  } finally {
+    await connection.rollback();
+    connection.release();
+  }
+});
+
 async function authApi(context) {
   const { auth } = await startApi(context);
   return auth;

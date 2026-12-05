@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:game_tri_tue/auth/auth_controller.dart';
 import 'package:game_tri_tue/auth/auth_models.dart';
 import 'package:game_tri_tue/core/api_client.dart';
+import 'package:game_tri_tue/core/daily_progress.dart';
 import 'package:game_tri_tue/core/neuro_theme.dart';
 import 'package:game_tri_tue/game_home.dart';
 import 'package:game_tri_tue/matches/elo_leaderboard_screen.dart';
@@ -22,7 +23,7 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     FlutterSecureStorage.setMockInitialValues({});
     final api = _Fixture();
-    final games = ApiClient();
+    final games = _PracticeApi();
     final auth = AuthController(api: api, tokenStore: api);
     await auth.login('guest', 'test password');
     await tester.pumpWidget(
@@ -43,7 +44,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Thách đấu Sudoku'), findsNothing);
     expect(find.text('Thách đấu 1 đấu 1'), findsNothing);
-    final daily = find.widgetWithText(OutlinedButton, 'Chơi ngay');
+    final daily = find.widgetWithText(ListTile, 'Giải một ván Sudoku');
     final library = find.text('Chơi theo kỹ năng');
     final progress = find.text('Tiến độ Sudoku trên thiết bị');
     expect(tester.getSize(daily).height, greaterThanOrEqualTo(48));
@@ -431,4 +432,20 @@ class _Channel implements MatchSocket {
     _closed = true;
     unawaited(_updates.close());
   }
+}
+
+class _PracticeApi extends ApiClient {
+  @override
+  Future<DailyProgress> dailyProgress(String token) async =>
+      DailyProgress.fromJson({
+        'localDate': '2026-12-05',
+        'syncedAt': '2026-12-05T08:00:00Z',
+        'streak': 0,
+        'longestStreak': 0,
+        'tasks': [
+          {'code': 'sudoku', 'completed': 0, 'target': 1},
+          {'code': 'ranked', 'completed': 0, 'target': 1},
+        ],
+        'badges': [],
+      });
 }

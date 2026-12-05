@@ -16,12 +16,14 @@ class GameModeScreen extends StatelessWidget {
     required this.game,
     required this.api,
     required this.authorize,
+    this.onRankedReturn,
     super.key,
   });
 
   final ScoreGame game;
   final CompetitionApi api;
   final AuthorizeCompetition authorize;
+  final VoidCallback? onRankedReturn;
 
   @override
   Widget build(BuildContext context) => LocalGamePage(
@@ -29,12 +31,15 @@ class GameModeScreen extends StatelessWidget {
     children: [
       Text('Chọn chế độ', style: Theme.of(context).textTheme.headlineMedium),
       FilledButton(
-        onPressed: () => Navigator.of(context).pushReplacement(
-          MaterialPageRoute<void>(
-            builder: (_) =>
-                RankedGameScreen(game: game, api: api, authorize: authorize),
-          ),
-        ),
+        onPressed: () async {
+          await Navigator.of(context).pushReplacement(
+            MaterialPageRoute<void>(
+              builder: (_) =>
+                  RankedGameScreen(game: game, api: api, authorize: authorize),
+            ),
+          );
+          onRankedReturn?.call();
+        },
         child: const Text('Xếp hạng'),
       ),
       Text(
