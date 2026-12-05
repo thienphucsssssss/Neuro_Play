@@ -4,17 +4,66 @@ import 'package:material_ui/material_ui.dart';
 import 'daily_progress.dart';
 import 'neuro_theme.dart';
 
+enum DailyMissionAction { sudoku, ranked }
+
+Future<DailyMissionAction?> showDailyMissions(
+  BuildContext context,
+  DailyProgressController controller,
+) => showModalBottomSheet<DailyMissionAction>(
+  context: context,
+  isScrollControlled: true,
+  useSafeArea: true,
+  showDragHandle: true,
+  builder: (sheetContext) => SafeArea(
+    top: false,
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      child: DailyProgressSection(
+        controller: controller,
+        title: 'Nhiệm vụ hôm nay',
+        header: Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Nhiệm vụ hôm nay',
+                style: Theme.of(sheetContext).textTheme.titleLarge,
+              ),
+            ),
+            IconButton(
+              tooltip: 'Đóng nhiệm vụ',
+              onPressed: () => Navigator.pop(sheetContext),
+              style: IconButton.styleFrom(
+                minimumSize: const Size.square(NeuroTheme.touch),
+              ),
+              icon: const Icon(Icons.close),
+            ),
+          ],
+        ),
+        builder: (progress) => DailyMissions(
+          progress: progress,
+          onSudoku: () =>
+              Navigator.pop(sheetContext, DailyMissionAction.sudoku),
+          onRanked: () =>
+              Navigator.pop(sheetContext, DailyMissionAction.ranked),
+        ),
+      ),
+    ),
+  ),
+);
+
 class DailyProgressSection extends StatelessWidget {
   const DailyProgressSection({
     required this.controller,
     required this.title,
     required this.builder,
+    this.header,
     super.key,
   });
 
   final DailyProgressController controller;
   final String title;
   final Widget Function(DailyProgress) builder;
+  final Widget? header;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -25,9 +74,10 @@ class DailyProgressSection extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 8,
         children: [
+          ?header,
           if (progress != null)
             builder(progress)
-          else
+          else if (header == null)
             Text(title, style: Theme.of(context).textTheme.titleLarge),
           if (controller.loading && progress == null)
             LinearProgressIndicator(semanticsLabel: 'Đang tải $title'),
@@ -80,12 +130,7 @@ class DailyMissions extends StatelessWidget {
           children: [
             Row(
               children: [
-                Expanded(
-                  child: Text(
-                    'Nhiệm vụ hôm nay',
-                    style: theme.textTheme.titleLarge,
-                  ),
-                ),
+                Expanded(child: Text('Chuỗi chơi · ${progress.streak} ngày')),
                 Semantics(
                   label:
                       'Đã hoàn thành $completed trên ${progress.tasks.length} nhiệm vụ',
@@ -97,7 +142,6 @@ class DailyMissions extends StatelessWidget {
                 ),
               ],
             ),
-            Text('Chuỗi chơi · ${progress.streak} ngày'),
             for (final task in progress.tasks)
               _MissionRow(
                 task: task,
