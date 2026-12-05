@@ -132,6 +132,12 @@ export async function applyRankedMove(
     if (!board) illegalMove();
     const outcome = caro ? caro.outcome : isSolvedPuzzle(board) ? 'solved' : null;
 
+    if (caro) {
+      await connection.execute(
+        'INSERT INTO caro_turns (session_id, move_no, player_cell, computer_cell) VALUES (CAST(? AS UNSIGNED), ?, ?, ?)',
+        [move.sessionId, move.moveNo, move.cellIndex, caro.response],
+      );
+    }
     await connection.execute(
       `UPDATE ranked_game_progress AS p JOIN game_sessions AS s ON s.id = p.session_id
        SET p.board = ?, p.move_no = ?, p.last_cell_index = ?, p.computer_cell_index = ?,
@@ -142,6 +148,44 @@ export async function applyRankedMove(
     );
     return receipt(game, await loadProgress(connection, userId, game, move.sessionId, true));
   });
+}
+
+export async function caroReplay(pool: Pool, userId: string, sessionId: string) {
+  const progress = await loadProgress(pool, userId, 'caro', sessionId);
+  if (progress.status === 'active') throw new RankedRequestError(409, 'Ván chưa lưu kết quả.');
+  const missing = () => new RankedRequestError(404, 'Ván này chưa có đủ dữ liệu xem lại.');
+  if (progress.status !== 'completed') throw missing();
+
+  const [[score]] = await pool.execute<(Score & { finishedSeconds: number | string })[]>(
+    `SELECT s.score, s.duration_sec AS durationSec, UNIX_TIMESTAMP(gs.finished_at) AS finishedSeconds
+     FROM scores AS s JOIN game_sessions AS gs ON gs.id = s.session_id
+     WHERE s.session_id = CAST(? AS UNSIGNED)`, [sessionId],
+  );
+  const [turns] = await pool.execute<(RowDataPacket & { move_no: number; player_cell: number; computer_cell: number | null })[]>(
+    'SELECT move_no, player_cell, computer_cell FROM caro_turns WHERE session_id = CAST(? AS UNSIGNED) ORDER BY move_no',
+    [sessionId],
+  );
+  if (!score || !turns.length || turns.length !== progress.moveNo) throw missing();
+
+  const board = Array<number>(caroCells).fill(0);
+  const moves: { cellIndex: number; mark: 'x' | 'o' }[] = [];
+  let outcome: RankedOutcome | null = null;
+  const place = (cellIndex: number, mark: 1 | 2) => {
+    if (outcome !== null || board[cellIndex] !== 0) throw missing();
+    board[cellIndex] = mark;
+    moves.push({ cellIndex, mark: mark === 1 ? 'x' : 'o' });
+    outcome = caroOutcome(board, cellIndex, mark);
+  };
+  for (const [index, turn] of turns.entries()) {
+    if (turn.move_no !== index + 1) throw missing();
+    place(turn.player_cell, 1);
+    if (turn.computer_cell !== null) place(turn.computer_cell, 2);
+    else if (outcome === null) throw missing();
+  }
+  const stored = cells(progress);
+  if (outcome === null || outcome !== progress.outcome || board.some((cell, index) => cell !== stored[index])) throw missing();
+  return { sessionId, difficulty: progress.difficulty, outcome, score: score.score, durationSec: score.durationSec,
+    finishedAt: new Date(Number(score.finishedSeconds) * 1000).toISOString(), moves };
 }
 
 export function submitRanked(pool: Pool, userId: string, game: RankedGame, sessionId: string) {

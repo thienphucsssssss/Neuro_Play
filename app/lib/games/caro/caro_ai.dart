@@ -15,9 +15,16 @@ enum CaroDifficulty {
 
 typedef CaroPosition = ({CaroBoard board, CaroDifficulty difficulty});
 
-int? chooseCaroMove(CaroPosition position, {int maxNodes = 25000}) {
-  if (position.board.full) return null;
-  return _CaroSearch(position.board, maxNodes).run(position.difficulty.depth);
+int? chooseCaroMove(
+  CaroPosition position, {
+  int maxNodes = 25000,
+  List<int>? rootCandidates,
+}) {
+  if (position.board.full || rootCandidates?.isEmpty == true) return null;
+  return _CaroSearch(
+    position.board,
+    maxNodes,
+  ).run(position.difficulty.depth, rootCandidates);
 }
 
 class _CaroSearch {
@@ -32,8 +39,8 @@ class _CaroSearch {
   final int occupied;
   int _nodes = 0;
 
-  int run(int depth) {
-    final candidates = _ordered(CaroMark.o);
+  int run(int depth, List<int>? rootCandidates) {
+    final candidates = rootCandidates ?? _ordered(CaroMark.o);
     var best = candidates.first;
     // Keep the previous complete iteration when a deeper search runs out of budget.
     for (var limit = 1; limit <= depth; limit++) {

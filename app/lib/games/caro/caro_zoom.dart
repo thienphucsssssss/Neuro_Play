@@ -17,6 +17,8 @@ class CaroZoom extends StatefulWidget {
     required this.position,
     required this.onPlay,
     this.actions,
+    this.reviewPlayed,
+    this.reviewSuggested,
     super.key,
   });
 
@@ -24,6 +26,8 @@ class CaroZoom extends StatefulWidget {
   final CaroZoomView Function() position;
   final ValueChanged<int> onPlay;
   final Widget Function()? actions;
+  final int? reviewPlayed;
+  final int? reviewSuggested;
 
   @override
   State<CaroZoom> createState() => _CaroZoomState();
@@ -33,7 +37,8 @@ class _CaroZoomState extends State<CaroZoom> {
   static const _cell = 48.0;
   static const _side = CaroBoard.size * _cell;
   final _transform = TransformationController();
-  late int _selected = widget.position().lastMove ?? CaroBoard.center;
+  late int _selected =
+      widget.reviewSuggested ?? widget.position().lastMove ?? CaroBoard.center;
   Size _viewport = Size.zero;
 
   @override
@@ -154,6 +159,8 @@ class _CaroZoomState extends State<CaroZoom> {
                               selected: _selected,
                               lastMove: game.lastMove,
                               winningLine: game.winningLine,
+                              reviewPlayed: widget.reviewPlayed,
+                              reviewSuggested: widget.reviewSuggested,
                               onTap: _select,
                             ),
                           ),

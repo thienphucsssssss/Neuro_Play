@@ -48,7 +48,7 @@ let fixtureNumber = 0;
 let schemaReady = false;
 
 before(async () => {
-  for (const file of ['001_initial.sql', '002_auth_sessions.sql', '003_sudoku_progress.sql', '004_ranked_games.sql', '007_reward_events.sql']) {
+  for (const file of ['001_initial.sql', '002_auth_sessions.sql', '003_sudoku_progress.sql', '004_ranked_games.sql', '007_reward_events.sql', '008_caro_turns.sql']) {
     const sql = await readFile(new URL(`../sql/${file}`, import.meta.url), 'utf8');
     await pool.query(sql);
   }
@@ -874,6 +874,8 @@ test('ranked Caro plays server turns for all levels, preserves outcomes, and ran
     assert.equal(receipt.board[played], 1);
     assert.equal(receipt.board[receipt.computerCellIndex], 2);
     assert.deepEqual(await (await placeNext(call, 'caro', sessionId, 1, played)).json(), receipt);
+    const [turns] = await pool.execute('SELECT move_no, player_cell, computer_cell FROM caro_turns WHERE session_id = ?', [sessionId]);
+    assert.deepEqual(turns, [{ move_no: 1, player_cell: played, computer_cell: receipt.computerCellIndex }]);
     await sudokuError(await placeNext(call, 'caro', sessionId, 2, played), 422);
   }
 
@@ -906,6 +908,7 @@ test('ranked Caro plays server turns for all levels, preserves outcomes, and ran
   }
 
   const history = await (await call('/api/scores/me?game=caro')).json();
+  assert.deepEqual(history.entries.slice(0, 3).map((entry) => entry.replayAvailable), [false, false, false]);
   assert.deepEqual(history.entries.slice(0, 3).map((entry) => entry.outcome), ['draw', 'loss', 'win']);
   assert.deepEqual(history.entries.slice(0, 3).map((entry) => entry.moveCount), [225, 10, 9]);
   assert.deepEqual(history.stats.find((stat) => stat.game === 'caro'), {
@@ -921,6 +924,70 @@ test('ranked Caro plays server turns for all levels, preserves outcomes, and ran
   await pool.execute(sql, ['draw', saved[0].sessionId]); // Leave only non-winning scores for this player.
   const withoutWins = await (await call('/api/leaderboard?game=caro&difficulty=easy&period=all')).json();
   assert.equal(withoutWins.me, null);
+});
+
+test('Caro replay returns the original X/O order only to the owner of a saved round', async (context) => {
+  const { request } = await startApi(context);
+  const { call } = await rankedPlayer(context, request);
+  const other = await rankedPlayer(context, request);
+  const { sessionId, board } = await rankedNew(call, 'caro', { difficulty: 'easy' });
+  const path = `/api/games/caro/sessions/${sessionId}/replay`;
+  await sudokuError(await request(path), 401);
+  await sudokuError(await other.call(path), 404);
+  await sudokuError(await call(path), 409);
+  const moves = [];
+  for (const [index, player, computer] of [[1, 2, 45], [2, 0, 30], [3, 3, 75], [4, 1, 60]]) {
+    board[player] = 1;
+    board[computer] = 2;
+    moves.push({ cellIndex: player, mark: 'x' }, { cellIndex: computer, mark: 'o' });
+    await pool.execute('INSERT INTO caro_turns (session_id, move_no, player_cell, computer_cell) VALUES (?, ?, ?, ?)',
+      [sessionId, index, player, computer]);
+  }
+  await fixtureProgress(sessionId, board, 4, 20);
+  const finalMove = await placeNext(call, 'caro', sessionId, 5, 4);
+  assert.equal((await finalMove.json()).computerCellIndex, null);
+  const saved = await (await call('/api/games/caro/submit', { sessionId })).json();
+  moves.push({ cellIndex: 4, mark: 'x' });
+  const response = await call(path);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  const replay = await response.json();
+  assert.deepEqual(replay.moves, moves);
+  assert.deepEqual([replay.outcome, replay.score, replay.durationSec], [saved.outcome, saved.score, saved.durationSec]);
+  assert.equal((await (await call('/api/scores/me?game=caro')).json()).entries[0].replayAvailable, true);
+  assert.equal((await placeNext(call, 'caro', sessionId, 5, 4)).status, 200);
+  const [turns] = await pool.execute('SELECT computer_cell FROM caro_turns WHERE session_id = ? ORDER BY move_no', [sessionId]);
+  assert.deepEqual(turns.map(({ computer_cell }) => computer_cell), [45, 30, 75, 60, null]);
+  await pool.execute('UPDATE caro_turns SET player_cell = 14 WHERE session_id = ? AND move_no = 2', [sessionId]);
+  await sudokuError(await call(path), 404);
+});
+
+test('complete Caro replays include the last O on a loss and end on X for a full-board draw', async (context) => {
+  const { request } = await startApi(context);
+  const { call } = await rankedPlayer(context, request);
+  const loss = Array(225).fill(0);
+  for (const index of [8, 24, 41, 52]) loss[index] = 1;
+  for (const index of [108, 109, 110, 111]) loss[index] = 2;
+  const draw = Array.from({ length: 225 }, (_, i) => (Math.floor(i / 15) + 2 * (i % 15)) % 4 < 2 ? 1 : 2);
+  draw[0] = 0;
+  for (const [board, closingCell, outcome, terminalMark] of [[loss, 6, 'loss', 'o'], [draw, 0, 'draw', 'x']]) {
+    const { sessionId } = await rankedNew(call, 'caro', { difficulty: 'easy' });
+    const x = board.flatMap((value, cell) => value === 1 ? [cell] : []);
+    const o = board.flatMap((value, cell) => value === 2 ? [cell] : []);
+    assert.equal(x.length, o.length);
+    for (const [offset, cell] of x.entries()) {
+      await pool.execute('INSERT INTO caro_turns (session_id, move_no, player_cell, computer_cell) VALUES (?, ?, ?, ?)',
+        [sessionId, offset + 1, cell, o[offset]]);
+    }
+    await fixtureProgress(sessionId, board, x.length, 20);
+    const receipt = await (await placeNext(call, 'caro', sessionId, x.length + 1, closingCell)).json();
+    assert.equal(receipt.outcome, outcome);
+    assert.equal((await call('/api/games/caro/submit', { sessionId })).status, 200);
+    const replay = await (await call(`/api/games/caro/sessions/${sessionId}/replay`)).json();
+    assert.deepEqual([replay.outcome, replay.moves.length, replay.moves.at(-1).mark],
+      [outcome, receipt.moveCount, terminalMark]);
+    assert.equal(replay.moves.at(-1).cellIndex, receipt.computerCellIndex ?? closingCell);
+  }
 });
 
 async function seedSudokuScore(userId, difficulty, finishedAt, score, durationSec, mistakes = 0) {

@@ -5,6 +5,7 @@ import 'caro_ai.dart';
 import 'caro_board.dart';
 import 'caro_game.dart';
 import 'caro_grid.dart';
+import 'caro_replay.dart';
 import 'caro_zoom.dart';
 
 class CaroScreen extends StatefulWidget {
@@ -197,55 +198,3 @@ String _turnMessage(CaroGame game) => game.outcome != null
     : game.thinking
     ? 'Máy đang tính…'
     : 'Lượt của bạn (X)';
-
-class CaroReplay extends StatefulWidget {
-  const CaroReplay({required this.moves, required this.winningLine, super.key});
-
-  final List<CaroMove> moves;
-  final List<int> winningLine;
-
-  @override
-  State<CaroReplay> createState() => _CaroReplayState();
-}
-
-class _CaroReplayState extends State<CaroReplay> {
-  int _step = 0;
-
-  @override
-  Widget build(BuildContext context) {
-    final end = _step == widget.moves.length;
-    final last = _step == 0 ? null : widget.moves[_step - 1];
-    return LocalGamePage(
-      title: 'Xem lại ván Caro',
-      children: [
-        Semantics(
-          liveRegion: true,
-          child: Text(
-            'Nước $_step / ${widget.moves.length}'
-            '${last == null ? '' : ' · ${last.mark.label} · ${caroCoordinates(last.index)}'}',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-        ),
-        CaroGrid(
-          board: CaroBoard.fromMoves(widget.moves.take(_step)),
-          lastMove: last?.index,
-          winningLine: end ? widget.winningLine : const [],
-        ),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            OutlinedButton(
-              onPressed: _step == 0 ? null : () => setState(() => _step--),
-              child: const Text('Lùi một nước'),
-            ),
-            FilledButton(
-              onPressed: end ? null : () => setState(() => _step++),
-              child: const Text('Tiến một nước'),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
