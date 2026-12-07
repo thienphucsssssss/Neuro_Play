@@ -3,7 +3,9 @@ import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import express from 'express';
 import { createApp } from '../src/app.ts';
+import { markBadgeDirty } from '../src/badges/dirty.ts';
 import { processBadgeWork } from '../src/badges/worker.ts';
+import { transact } from '../src/config/transaction.ts';
 import {
   applyMigrations, createBadgeFixturePool, loginBadgePlayer, prepareRubikFinish, registerBadgePlayer,
   seedCompletedRound,
@@ -279,4 +281,64 @@ test('upgrade from migration 012 earns historical rewards once and preserves a c
   await applyMigrations(pool, 13, 13);
   const [[rerun]] = await pool.query('SELECT * FROM badge_rollout WHERE id = 1');
   assert.deepEqual(rerun, rollout);
+});
+
+test('late evidence can add a tier on an existing source without duplicating either reward', async (context) => {
+  const { pool, request } = await startBadgeApi(context, 'late');
+  await applyMigrations(pool);
+  const { id, accessToken } = await registerBadgePlayer(request, account('badge_late'));
+  const badgeId = 'never_tired';
+  const [[{ cutoffAt }]] = await pool.query('SELECT cutoff_at AS cutoffAt FROM badge_rollout WHERE id = 1');
+  const baseTime = cutoffAt.getTime();
+
+  async function commitRounds(rounds) {
+    await transact(pool, async (connection) => {
+      await connection.execute('SELECT id FROM users WHERE id = ? FOR UPDATE', [id]);
+      for (const [seconds, millisecondsAfterCutoff] of rounds) {
+        await seedCompletedRound(connection, id, {
+          game: 'sudoku', difficulty: 'easy', mistakes: 1,
+          finishedAt: new Date(baseTime + millisecondsAfterCutoff), duration: seconds,
+        });
+      }
+      await markBadgeDirty(connection, id);
+    });
+  }
+
+  await commitRounds([[118 * 60, 1], [59 * 60, 3]]);
+  const initial = await readBadges(request, accessToken);
+  assert.equal(progress(initial, badgeId).value, 177);
+  assert.equal(progress(initial, badgeId).tier, 1);
+  assert.equal(initial.pending.length, 1);
+  const [bronze] = initial.pending;
+  assert.deepEqual([bronze.badgeId, bronze.previousTier, bronze.tier, bronze.xp], [badgeId, 0, 1, 20]);
+
+  // This round is committed later, but finished before the score that unlocked Bronze.
+  await commitRounds([[3 * 60, 2]]);
+  const updated = await readBadges(request, accessToken);
+  assert.equal(progress(updated, badgeId).value, 180);
+  assert.equal(progress(updated, badgeId).tier, 2);
+  assert.equal(updated.badgeXp, 0);
+  assert.equal(updated.pending.length, 2);
+  const [retained, silver] = updated.pending;
+  assert.deepEqual(retained, bronze);
+  assert.notEqual(silver.eventId, bronze.eventId);
+  assert.deepEqual([silver.badgeId, silver.previousTier, silver.tier, silver.xp], [badgeId, 1, 2, 40]);
+  const [sources] = await pool.execute(
+    'SELECT source_key AS sourceKey, tier FROM badge_presentations WHERE user_id = ? AND badge_id = ? ORDER BY tier',
+    [id, badgeId],
+  );
+  assert.equal(sources.length, 2);
+  assert.equal(sources[0].sourceKey, sources[1].sourceKey);
+  assert.deepEqual(sources.map(row => row.tier), [1, 2]);
+
+  const silverReceipt = await json(claim(request, accessToken, silver.eventId));
+  assert.deepEqual([silverReceipt.awardedXp, silverReceipt.badgeXp], [40, 40]);
+  const bronzeReceipt = await json(claim(request, accessToken, bronze.eventId));
+  assert.deepEqual([bronzeReceipt.awardedXp, bronzeReceipt.badgeXp], [20, 60]);
+  assert.deepEqual(await json(claim(request, accessToken, bronze.eventId)), bronzeReceipt);
+  assert.deepEqual(await json(claim(request, accessToken, silver.eventId)), silverReceipt);
+  const settled = await readBadges(request, accessToken);
+  assert.equal(settled.badgeXp, 60);
+  assert.deepEqual(progress(settled, badgeId).claimedTiers, [1, 2]);
+  assert.deepEqual(settled.pending, []);
 });
