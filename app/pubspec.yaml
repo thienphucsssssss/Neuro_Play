@@ -32,6 +32,7 @@ flutter:
   assets:
     - assets/fonts/OFL-SourceSans3.txt
     - assets/rubik/
+    - assets/home/
   fonts:
     - family: Source Sans 3
       fonts:

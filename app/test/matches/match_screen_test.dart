@@ -19,7 +19,7 @@ import 'package:provider/provider.dart';
 
 void main() {
   testWidgets('opens the challenge only from the Sudoku game', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(412, 900));
+    await tester.binding.setSurfaceSize(const Size(320, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     FlutterSecureStorage.setMockInitialValues({});
     final api = _Fixture();
@@ -47,7 +47,16 @@ void main() {
     final missionButton = find.byTooltip('Nhiệm vụ hôm nay');
     final sudokuMission = find.text('Giải một ván Sudoku');
     final rankedMission = find.text('Hoàn thành một ván Xếp hình hoặc Caro');
-    final library = find.text('Chơi theo kỹ năng');
+    final library = find.text('Chọn trò chơi');
+    final sudoku = tester.getTopLeft(find.text('Sudoku'));
+    final cube = tester.getTopLeft(find.text('Rubik 3×3'));
+    final puzzle = tester.getTopLeft(find.text('Xếp hình'));
+    final caro = tester.getTopLeft(find.text('Cờ Caro'));
+    expect(sudoku.dx, lessThan(cube.dx));
+    expect(puzzle.dx, closeTo(sudoku.dx, 1));
+    expect(caro.dx, closeTo(cube.dx, 1));
+    expect(puzzle.dy, greaterThan(sudoku.dy));
+    expect(tester.getTopLeft(library).dy, lessThan(sudoku.dy));
     final progress = find.text('Tiến độ Sudoku trên thiết bị');
     expect(sudokuMission, findsNothing);
     expect(rankedMission, findsNothing);
