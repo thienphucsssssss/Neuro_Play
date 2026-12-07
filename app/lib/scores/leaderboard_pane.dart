@@ -4,9 +4,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../auth/auth_controller.dart';
+import '../auth/auth_models.dart';
 import '../core/neuro_theme.dart';
 import '../games/game_widgets.dart';
 import 'competition_api.dart';
+import 'friends_api.dart';
+import 'friends_sheet.dart';
 import 'score_paging.dart';
 import 'score_widgets.dart';
 
@@ -27,20 +30,42 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
     game: ScoreGame.sudoku,
     difficulty: ScoreDifficulty.easy,
     period: ScorePeriod.week,
+    scope: ScoreScope.global,
   );
   late final ScorePaging<LeaderboardEntry, LeaderboardPage> _pager =
       ScorePaging(
-        fetch: (page) {
-          final filter = _filter;
-          final cutoff = page == 1 ? null : _pager.latest?.asOf;
-          return context.read<AuthController>().requestWithSession(
-            (token) => widget.api.leaderboard(token, filter, page, cutoff),
-          );
-        },
+        fetch: _fetchPage,
         items: (page) => page.entries,
         next: (page) => page.nextPage,
         id: (row) => row.userId,
       );
+
+  Future<LeaderboardPage> _fetchPage(int page) async {
+    final filter = _filter;
+    final previous = page == 1 ? null : _pager.latest;
+    try {
+      return await context.read<AuthController>().requestWithSession(
+        (token) => widget.api.leaderboard(
+          token,
+          filter,
+          page,
+          previous?.asOf,
+          scopeVersion: previous?.scopeVersion,
+        ),
+      );
+    } on AuthRequestException catch (error) {
+      if (mounted &&
+          page > 1 &&
+          error.statusCode == 409 &&
+          filter.scope == ScoreScope.friends &&
+          filter == _filter &&
+          identical(_pager.latest, previous)) {
+        if (_scroll.hasClients) _scroll.jumpTo(0);
+        unawaited(_pager.refresh(clear: true));
+      }
+      rethrow;
+    }
+  }
 
   @override
   void initState() {
@@ -71,6 +96,7 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
     ScoreGame? game,
     ScoreDifficulty? difficulty,
     ScorePeriod? period,
+    ScoreScope? scope,
   }) {
     final chosen = game ?? _filter.game;
     final requested = difficulty ?? _filter.difficulty;
@@ -80,6 +106,7 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
           ? requested
           : chosen.difficulties.first,
       period: period ?? _filter.period,
+      scope: scope ?? _filter.scope,
     );
     if (next == _filter) return;
     if (_scroll.hasClients) _scroll.jumpTo(0);
@@ -123,6 +150,31 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
     if (mounted && option != null) choose(option);
   }
 
+  FriendsApi? get _friendsApi => switch (widget.api) {
+    final FriendsApi friends => friends,
+    _ => null,
+  };
+
+  Future<void> _manageFriends(FriendsApi api) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      isScrollControlled: true,
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.88,
+      ),
+      builder: (_) => FriendsSheet(
+        api: api,
+        onChanged: () {
+          if (mounted && _filter.scope == ScoreScope.friends) {
+            unawaited(_pager.refresh(clear: true));
+          }
+        },
+      ),
+    );
+  }
+
   Widget _filters() {
     final game = _filter.game;
     final difficultyLabel = game.usesSize ? 'Kích thước' : 'Độ khó';
@@ -148,6 +200,34 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
               ),
           ],
         ),
+        if (_friendsApi case final api?)
+          Row(
+            spacing: 6,
+            children: [
+              Expanded(
+                child: SegmentedButton<ScoreScope>(
+                  segments: [
+                    for (final scope in ScoreScope.values)
+                      ButtonSegment(
+                        value: scope,
+                        label: Text(scope.label, textAlign: TextAlign.center),
+                      ),
+                  ],
+                  selected: {_filter.scope},
+                  showSelectedIcon: false,
+                  style: const ButtonStyle(
+                    minimumSize: WidgetStatePropertyAll(Size(48, 48)),
+                  ),
+                  onSelectionChanged: (values) => _choose(scope: values.single),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Quản lý bạn bè',
+                onPressed: () => _manageFriends(api),
+                icon: const Icon(Icons.group_outlined),
+              ),
+            ],
+          ),
         Row(
           spacing: 8,
           children: [
@@ -198,6 +278,7 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
       final page = _pager.latest;
       final leaders = rows.take(3).toList();
       final timed = _filter.game == ScoreGame.rubik;
+      final friends = _filter.scope == ScoreScope.friends;
       return Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 600),
@@ -228,13 +309,28 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
                             ),
                           ),
                         ),
+                      if (_friendsApi case final api?
+                          when friends && page?.friendsCount == 0)
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                          sliver: SliverToBoxAdapter(
+                            child: _RankingNotice(
+                              icon: Icons.group_outlined,
+                              title: 'Bạn chưa có bạn bè.',
+                              detail: 'Mời bạn bè để cùng so tài.',
+                              actionLabel: 'Mời bạn bè',
+                              onRetry: () => _manageFriends(api),
+                            ),
+                          ),
+                        ),
                       if (leaders.isNotEmpty)
                         SliverPersistentHeader(
                           pinned: true,
                           delegate: _PodiumHeader(
                             leaders: leaders,
                             timed: timed,
-                            caption: '${_filter.game.label} · Toàn cầu',
+                            caption:
+                                '${_filter.game.label} · ${_filter.scope.label}',
                             onExpand: () {
                               if (MediaQuery.disableAnimationsOf(context)) {
                                 _scroll.jumpTo(0);
@@ -294,9 +390,11 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
                           sliver: SliverToBoxAdapter(
                             child:
                                 !_pager.loading && page != null && rows.isEmpty
-                                ? const _RankingNotice(
+                                ? _RankingNotice(
                                     icon: Icons.leaderboard_outlined,
-                                    title: 'Chưa có kết quả trong bộ lọc này.',
+                                    title: friends
+                                        ? 'Chưa có điểm của bạn hoặc bạn bè trong bộ lọc này.'
+                                        : 'Chưa có kết quả trong bộ lọc này.',
                                   )
                                 : ScoreListStatus(pager: _pager, empty: ''),
                           ),
@@ -872,11 +970,13 @@ class _RankingNotice extends StatelessWidget {
     required this.title,
     this.detail,
     this.onRetry,
+    this.actionLabel = 'Thử lại',
   });
   final IconData icon;
   final String title;
   final String? detail;
   final VoidCallback? onRetry;
+  final String actionLabel;
 
   @override
   Widget build(BuildContext context) => Card(
@@ -895,7 +995,7 @@ class _RankingNotice extends StatelessWidget {
                 Semantics(liveRegion: true, child: Text(title)),
                 if (detail case final message?) Text(message),
                 if (onRetry != null)
-                  TextButton(onPressed: onRetry, child: const Text('Thử lại')),
+                  TextButton(onPressed: onRetry, child: Text(actionLabel)),
               ],
             ),
           ),

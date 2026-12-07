@@ -39,9 +39,9 @@ export function periodStart(period: Period, asOf: number): number | null {
 export async function leaderboard(
   pool: Pool,
   userId: string,
-  filter: { game: ScoreGame; difficulty: Difficulty; period: Period; page: number; asOf: number },
+  filter: { game: ScoreGame; difficulty: Difficulty; period: Period; page: number; asOf: number; friends: readonly string[] | null },
 ) {
-  const { game, difficulty, period, page, asOf } = filter;
+  const { game, difficulty, period, page, asOf, friends } = filter;
   const from = periodStart(period, asOf);
   const offset = (page - 1) * scorePageSize;
   const timeOnly = game === 'rubik';
@@ -64,6 +64,7 @@ export async function leaderboard(
          AND p.created_at <= FROM_UNIXTIME(?)
          AND (? <> 'caro' OR r.outcome = 'win')
          ${from === null ? '' : 'AND g.finished_at >= FROM_UNIXTIME(?)'}
+         ${friends === null ? '' : "AND p.user_id IN (SELECT cohort.id FROM JSON_TABLE(?, '$[*]' COLUMNS (id BIGINT UNSIGNED PATH '$')) AS cohort)"}
      ), ranked AS (
        SELECT user_id, score, duration_sec,
               RANK() OVER (ORDER BY ${metric}) AS shared_rank,
@@ -79,6 +80,7 @@ export async function leaderboard(
        OR r.position = (SELECT own.shared_rank - 1 FROM ranked AS own WHERE own.user_id = CAST(? AS UNSIGNED))
      ORDER BY r.position`,
     [game, difficulty, asOf / 1000, asOf / 1000, game, ...(from === null ? [] : [from / 1000]),
+      ...(friends === null ? [] : [JSON.stringify([userId, ...friends])]),
       offset, offset + scorePageSize + 1, userId, userId],
   );
   const rows = data.map(({ userId: rowUserId, displayName, avatarUrl, sharedRank, position, tied, score, durationSec }) => ({
@@ -93,6 +95,7 @@ export async function leaderboard(
     ahead: me === null ? null : rows.find(({ position }) => position === me.rank - 1)?.entry ?? null,
     nextPage: rows.some(({ position }) => position === offset + scorePageSize + 1) ? page + 1 : null,
     asOf,
+    ...(friends === null ? {} : { friendsCount: friends.length }),
   };
 }
 

@@ -52,10 +52,19 @@ enum RoundOutcome {
   final String label;
 }
 
+enum ScoreScope {
+  global('Toàn cầu'),
+  friends('Bạn bè');
+
+  const ScoreScope(this.label);
+  final String label;
+}
+
 typedef ScoreFilter = ({
   ScoreGame game,
   ScoreDifficulty difficulty,
   ScorePeriod period,
+  ScoreScope scope,
 });
 
 abstract interface class CompetitionApi {
@@ -78,8 +87,9 @@ abstract interface class CompetitionApi {
     String token,
     ScoreFilter filter,
     int page,
-    int? asOf,
-  );
+    int? asOf, {
+    String? scopeVersion,
+  });
   Future<ScoreHistoryPage> scoreHistory(
     String token,
     ScoreGame? game,
@@ -261,6 +271,8 @@ final class LeaderboardPage {
     required this.nextPage,
     required this.asOf,
     this.ahead,
+    this.friendsCount,
+    this.scopeVersion,
   });
 
   factory LeaderboardPage.fromJson(Map<String, dynamic> json) {
@@ -270,6 +282,8 @@ final class LeaderboardPage {
       entries: _items(json, 'entries', LeaderboardEntry.fromJson),
       me: raw == null ? null : LeaderboardEntry.fromJson(raw),
       ahead: ahead == null ? null : LeaderboardEntry.fromJson(ahead),
+      friendsCount: json['friendsCount'] as int?,
+      scopeVersion: json['scopeVersion'] as String?,
       nextPage: _get<int?>(json, 'nextPage'),
       asOf: _get<int>(json, 'asOf'),
     );
@@ -278,6 +292,8 @@ final class LeaderboardPage {
   final List<LeaderboardEntry> entries;
   final LeaderboardEntry? me;
   final LeaderboardEntry? ahead;
+  final int? friendsCount;
+  final String? scopeVersion;
   final int? nextPage;
   final int asOf;
 }

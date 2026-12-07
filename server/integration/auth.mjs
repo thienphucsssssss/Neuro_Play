@@ -48,7 +48,7 @@ let fixtureNumber = 0;
 let schemaReady = false;
 
 before(async () => {
-  for (const file of ['001_initial.sql', '002_auth_sessions.sql', '003_sudoku_progress.sql', '004_ranked_games.sql', '007_reward_events.sql', '008_caro_turns.sql', '009_rubik_ranked.sql']) {
+  for (const file of ['001_initial.sql', '002_auth_sessions.sql', '003_sudoku_progress.sql', '004_ranked_games.sql', '007_reward_events.sql', '008_caro_turns.sql', '009_rubik_ranked.sql', '010_friendships.sql']) {
     const sql = await readFile(new URL(`../sql/${file}`, import.meta.url), 'utf8');
     await pool.query(sql);
   }
@@ -867,7 +867,7 @@ async function rankedPlayer(context, request) {
   const auth = (endpoint, options) => request('/api/auth/' + endpoint, options);
   const user = await register(auth, account);
   const { accessToken } = await login(auth, account);
-  return { user, call: (path, body) => request(path, { body, accessToken }) };
+  return { user, call: (path, body, method) => request(path, { body, accessToken, method }) };
 }
 
 async function rankedNew(call, game, config) {
@@ -1189,6 +1189,57 @@ test('leaderboard ranks Rubik by quickest completed time even when a slower solv
   assert.equal(relevant[0].rank, relevant[1].rank);
   assert.equal(relevant[0].tied, true);
   assert.equal(board.ahead.durationSec, 17);
+});
+
+test('friendships need mutual consent and restrict the leaderboard to confirmed friends', async (context) => {
+  const { request } = await startApi(context);
+  const alice = await rankedPlayer(context, request);
+  const bob = await rankedPlayer(context, request);
+  const outsider = await rankedPlayer(context, request);
+  const path = '/api/leaderboard?game=sudoku&difficulty=easy&period=all';
+  const done = Date.now() - 1000;
+  await seedSudokuScore(alice.user.id, 'easy', done, 100, 85);
+  await seedSudokuScore(bob.user.id, 'easy', done, 150, 80);
+  await seedSudokuScore(outsider.user.id, 'easy', done, 200, 75);
+  assert.equal((await request('/api/friends')).status, 401);
+  assert.equal((await alice.call('/api/friends', { username: alice.user.username })).status, 400);
+  const invites = await Promise.all([
+    alice.call('/api/friends', { username: bob.user.username }),
+    alice.call('/api/friends', { username: bob.user.username }),
+  ]);
+  assert.deepEqual(invites.map((reply) => reply.status), [204, 204]);
+  assert.equal((await bob.call('/api/friends', { username: alice.user.username })).status, 204);
+  const relationsOf = (player) => player.call('/api/friends').then((reply) => reply.json());
+  assert.deepEqual((await relationsOf(alice)).connections.map((entry) => [entry.userId, entry.status]), [[bob.user.id, 'outgoing']]);
+  assert.deepEqual((await relationsOf(bob)).connections.map((entry) => [entry.userId, entry.status]), [[alice.user.id, 'incoming']]);
+  assert.deepEqual((await relationsOf(outsider)).connections, []);
+  assert.equal((await alice.call('/api/friends/' + bob.user.id + '/accept', {})).status, 404);
+  assert.equal((await outsider.call('/api/friends/' + alice.user.id + '/accept', {})).status, 404);
+  const scoped = path + '&scope=friends';
+  assert.deepEqual((await (await alice.call(scoped)).json()).entries.map((row) => row.userId), [alice.user.id]);
+  assert.equal((await bob.call('/api/friends/' + alice.user.id + '/accept', {})).status, 204);
+  assert.equal((await bob.call('/api/friends/' + alice.user.id + '/accept', {})).status, 204);
+  assert.equal((await relationsOf(alice)).connections[0].status, 'accepted');
+  assert.equal(Object.hasOwn((await relationsOf(alice)).connections[0], 'email'), false);
+  const friends = await (await alice.call(scoped)).json();
+  assert.deepEqual(friends.entries.map((row) => [row.userId, row.rank]), [[bob.user.id, 1], [alice.user.id, 2]]);
+  assert.equal(friends.me.rank, 2);
+  assert.equal(friends.ahead.userId, bob.user.id);
+  const all = await (await alice.call(path)).json();
+  assert.ok(all.entries.some((row) => row.userId === outsider.user.id));
+  assert.equal((await alice.call(path + '&scope=unknown')).status, 400);
+  const remove = (player, other, status) => player.call('/api/friends/' + other.user.id + '?status=' + status, undefined, 'DELETE');
+  assert.equal((await remove(outsider, alice, 'accepted')).status, 204);
+  assert.equal((await remove(alice, bob, 'outgoing')).status, 409);
+  assert.equal((await relationsOf(alice)).connections[0].status, 'accepted');
+  const next = scoped + '&page=2&asOf=' + friends.asOf + '&scopeVersion=' + friends.scopeVersion;
+  assert.equal((await alice.call(next)).status, 200);
+  assert.equal((await remove(alice, bob, 'accepted')).status, 204);
+  assert.equal((await alice.call(next)).status, 409);
+  assert.deepEqual((await (await alice.call(scoped)).json()).entries.map((row) => row.userId), [alice.user.id]);
+  assert.equal((await alice.call('/api/friends', { username: bob.user.username })).status, 204);
+  assert.equal((await remove(bob, alice, 'incoming')).status, 204);
+  assert.deepEqual((await relationsOf(alice)).connections, []);
 });
 
 test('leaderboard filters by Vietnam week and month boundaries using final-move timestamp', async (context) => {
