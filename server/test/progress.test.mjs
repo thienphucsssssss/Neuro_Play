@@ -33,3 +33,13 @@ test('starts empty for a new account', () => {
   assert.equal(status.streak, 0);
   assert.deepEqual(status.badges.map(badge => [badge.progress, badge.earnedOn]), [[0, null], [0, null], [0, null]]);
 });
+
+test('shows played dates for the Monday-to-Sunday week in Vietnam', () => {
+  const history = [row('2026-12-06'), row('2026-12-07', 0, 1), row('2026-12-09')];
+  const sunday = summarizePractice(history, new Date('2026-12-06T16:59:59Z'));
+  assert.deepEqual(sunday.weekPlayedDates, ['2026-12-06']);
+  const monday = summarizePractice(history, new Date('2026-12-06T17:00:00Z'));
+  assert.deepEqual(monday.weekPlayedDates, ['2026-12-07']);
+  const wednesday = summarizePractice(history, new Date('2026-12-09T05:00:00Z'));
+  assert.deepEqual(wednesday.weekPlayedDates, ['2026-12-07', '2026-12-09']);
+});

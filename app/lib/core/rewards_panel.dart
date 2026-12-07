@@ -3,7 +3,9 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'daily_sheet_header.dart';
 import 'neuro_theme.dart';
+import 'reward_chip.dart';
 import 'rewards_api.dart';
 
 Future<void> showRewardsSheet(
@@ -16,10 +18,8 @@ Future<void> showRewardsSheet(
     useSafeArea: true,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (_) => SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-      child: RewardsPanel(controller: controller, details: true),
-    ),
+    backgroundColor: NeuroTheme.overlay,
+    builder: (_) => RewardsPanel(controller: controller, details: true),
   );
 }
 
@@ -44,7 +44,18 @@ class _RewardsPanelState extends State<RewardsPanel>
     duration: const Duration(milliseconds: 700),
     value: 1,
   );
+  late final AppLifecycleListener? _lifecycle;
   RewardClaim? _received;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = widget.details
+        ? AppLifecycleListener(
+            onResume: () => unawaited(widget.controller.refresh()),
+          )
+        : null;
+  }
 
   Future<void> _claim() async {
     final result = await widget.controller.claim();
@@ -55,6 +66,7 @@ class _RewardsPanelState extends State<RewardsPanel>
 
   @override
   void dispose() {
+    _lifecycle?.dispose();
     _flame.dispose();
     super.dispose();
   }
@@ -66,19 +78,20 @@ class _RewardsPanelState extends State<RewardsPanel>
       final controller = widget.controller;
       final state = controller.status;
       final type = Theme.of(context).textTheme;
-      final today = state?.localDate;
       final received =
-          _received?.status.localDate == today && state?.claimedToday == true
+          _received?.status.localDate == state?.localDate &&
+              state?.claimedToday == true
           ? _received
           : null;
-      final reduceMotion = MediaQuery.disableAnimationsOf(context);
-      final flame = _StreakFlame(
-        progress: reduceMotion ? const AlwaysStoppedAnimation(1.0) : _flame,
+      final flame = StreakFlame(
+        progress: MediaQuery.disableAnimationsOf(context)
+            ? const AlwaysStoppedAnimation(1)
+            : _flame,
         active: (state?.streak ?? 0) > 0,
         milestone: (received?.bonusPoints ?? 0) > 0,
-        size: widget.details ? 58 : 40,
+        size: widget.details ? 42 : 40,
       );
-      final receipt = received == null
+      final receipt = widget.details || received == null
           ? null
           : Semantics(
               liveRegion: true,
@@ -91,147 +104,348 @@ class _RewardsPanelState extends State<RewardsPanel>
                 ),
               ),
             );
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          color: NeuroTheme.card,
-          border: Border.all(color: NeuroTheme.rule),
-          borderRadius: BorderRadius.circular(NeuroTheme.cardRadius),
-        ),
-        child: Padding(
-          padding: EdgeInsets.all(widget.details ? 16 : 8),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 12,
-            children: [
-              if (!widget.details)
-                Row(
-                  spacing: 6,
-                  children: [
-                    Expanded(
-                      child: Material(
-                        color: Colors.transparent,
-                        child: Tooltip(
-                          message: 'Lịch điểm danh',
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(
-                              NeuroTheme.controlRadius,
-                            ),
-                            onTap: () => showRewardsSheet(context, controller),
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(
-                                minHeight: NeuroTheme.touch,
+      final status = [
+        if (state == null && controller.busy)
+          const LinearProgressIndicator(semanticsLabel: 'Đang tải điểm thưởng'),
+        if (controller.error case final error?) ...[
+          Semantics(
+            liveRegion: true,
+            child: Text(error, style: const TextStyle(color: NeuroTheme.error)),
+          ),
+          TextButton(
+            onPressed: controller.busy ? null : controller.refresh,
+            child: const Text('Tải lại điểm thưởng'),
+          ),
+        ],
+      ];
+      return widget.details
+          ? _sheet(context, state, flame, received, status)
+          : _compact(context, state, flame, receipt, status);
+    },
+  );
+
+  Widget _sheet(
+    BuildContext context,
+    RewardStatus? state,
+    Widget flame,
+    RewardClaim? received,
+    List<Widget> status,
+  ) {
+    final controller = widget.controller;
+    final type = Theme.of(context).textTheme;
+    final localDate = state?.localDate;
+    final dayReceipt = state?.days
+        .where((day) => day.claimed && day.date == localDate)
+        .firstOrNull;
+    final todayPoints = state == null || !state.claimedToday
+        ? null
+        : received?.awarded ??
+              (dayReceipt == null
+                  ? _dayPoints(state.streak)
+                  : _baseDayPoints + dayReceipt.bonusPoints);
+    return SafeArea(
+      top: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: NeuroTheme.gutter),
+            child: DailySheetHeader(
+              title: 'Điểm danh',
+              closeLabel: 'Đóng điểm danh',
+            ),
+          ),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 10,
+                children: [
+                  if (state != null) ...[
+                    _RewardSurface(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: 8,
+                        children: [
+                          Row(
+                            spacing: 8,
+                            children: [
+                              flame,
+                              Expanded(
+                                flex: 3,
+                                child: Text(
+                                  '${state.streak} ngày liên tiếp',
+                                  style: type.titleMedium,
+                                ),
                               ),
-                              child: Row(
-                                spacing: 8,
-                                children: [
-                                  flame,
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          'Điểm danh',
-                                          style: type.titleMedium,
-                                        ),
-                                        if (state != null)
-                                          Text(
-                                            '${state.streak} ngày · ${controller.balance ?? state.balance} điểm thưởng',
-                                            style: type.bodySmall,
-                                          ),
-                                      ],
+                              Expanded(
+                                flex: 2,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Text('Số dư', style: type.bodyMedium),
+                                    Text(
+                                      '${controller.balance ?? state.balance} điểm',
+                                      style: type.labelLarge?.copyWith(
+                                        color: NeuroTheme.onPrimaryContainer,
+                                        fontFeatures: NeuroTheme.digits,
+                                      ),
+                                      textAlign: TextAlign.end,
                                     ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (todayPoints != null) ...[
+                            const Divider(height: 1),
+                            Semantics(
+                              liveRegion: received != null,
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    'Hôm nay đã nhận',
+                                    style: type.labelLarge,
                                   ),
+                                  RewardChip.points(todayPoints),
                                 ],
                               ),
                             ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (state != null)
-                      Flexible(
-                        child: state.claimedToday
-                            ? const Text('Đã nhận', textAlign: TextAlign.end)
-                            : FilledButton.tonal(
-                                style: FilledButton.styleFrom(
-                                  minimumSize: const Size(48, 48),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 8,
-                                  ),
-                                ),
-                                onPressed: controller.busy ? null : _claim,
-                                child: Text(
-                                  '+${state.checkInPoints} điểm',
-                                  semanticsLabel:
-                                      'Điểm danh, nhận ${state.checkInPoints} điểm',
-                                  textAlign: TextAlign.center,
-                                ),
-                              ),
-                      ),
-                  ],
-                )
-              else
-                Row(
-                  spacing: 12,
-                  children: [
-                    flame,
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: 4,
-                        children: [
-                          Text('Điểm danh', style: type.titleLarge),
-                          if (state != null)
-                            Text(
-                              '${state.streak} ngày liên tiếp',
-                              style: type.titleMedium,
-                            ),
-                          if (controller.balance case final balance?)
-                            Text(
-                              'Điểm thưởng: $balance',
-                              style: type.bodyMedium,
-                            ),
+                          ],
                         ],
                       ),
                     ),
+                    _RewardCalendar(state: state),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          'Thưởng tiếp ở ngày ${state.nextBonusDay}',
+                          style: type.titleSmall,
+                        ),
+                        RewardChip.points(_dayPoints(state.nextBonusDay)),
+                      ],
+                    ),
                   ],
-                ),
-              if (widget.details && state != null) ...[
-                _RewardCalendar(state: state),
-                Text(
-                  'Thưởng tiếp ở ngày ${state.nextBonusDay}',
-                  style: type.bodySmall,
-                ),
+                  ...status,
+                ],
+              ),
+            ),
+          ),
+          _ClaimFooter(state: state, busy: controller.busy, onClaim: _claim),
+        ],
+      ),
+    );
+  }
 
-                if (state.claimedToday)
-                  Text('Đã điểm danh hôm nay', style: type.labelLarge)
-                else
-                  FilledButton(
-                    onPressed: controller.busy ? null : _claim,
-                    child: Text('Điểm danh +${state.checkInPoints}'),
+  Widget _compact(
+    BuildContext context,
+    RewardStatus? state,
+    Widget flame,
+    Widget? receipt,
+    List<Widget> status,
+  ) {
+    final controller = widget.controller;
+    final type = Theme.of(context).textTheme;
+    return _RewardSurface(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: [
+          Row(
+            spacing: 6,
+            children: [
+              Expanded(
+                child: Material(
+                  color: Colors.transparent,
+                  child: Tooltip(
+                    message: 'Lịch điểm danh',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(
+                        NeuroTheme.controlRadius,
+                      ),
+                      onTap: () => showRewardsSheet(context, controller),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          minHeight: NeuroTheme.touch,
+                        ),
+                        child: Row(
+                          spacing: 8,
+                          children: [
+                            flame,
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('Điểm danh', style: type.titleMedium),
+                                  if (state != null)
+                                    Text(
+                                      '${state.streak} ngày · Số dư ${controller.balance ?? state.balance} điểm',
+                                      style: type.bodySmall,
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                if (state.claimedToday)
-                  const Text('Có thể nhận điểm tiếp lúc 00:00 giờ Việt Nam.'),
-              ],
-              ?receipt,
-              if (state == null && controller.busy)
-                const Text('Đang tải điểm thưởng…'),
-              if (controller.error case final error?) ...[
-                Text(error, style: const TextStyle(color: NeuroTheme.error)),
-                TextButton(
-                  onPressed: controller.refresh,
-                  child: const Text('Tải lại điểm thưởng'),
                 ),
-              ],
+              ),
+              if (state != null)
+                Flexible(
+                  child: state.claimedToday
+                      ? const Text('Đã nhận', textAlign: TextAlign.end)
+                      : FilledButton.tonal(
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size.square(NeuroTheme.touch),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                          ),
+                          onPressed: controller.busy ? null : _claim,
+                          child: Text(
+                            '+${state.checkInPoints} điểm',
+                            semanticsLabel:
+                                'Điểm danh, nhận ${state.checkInPoints} điểm',
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                ),
             ],
           ),
-        ),
-      );
-    },
+          ?receipt,
+          ...status,
+        ],
+      ),
+    );
+  }
+}
+
+class _RewardSurface extends StatelessWidget {
+  const _RewardSurface({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(8),
+    decoration: BoxDecoration(
+      color: NeuroTheme.card,
+      border: Border.all(color: NeuroTheme.rule),
+      borderRadius: BorderRadius.circular(NeuroTheme.cardRadius),
+    ),
+    child: child,
   );
 }
+
+class _ClaimFooter extends StatefulWidget {
+  const _ClaimFooter({
+    required this.state,
+    required this.busy,
+    required this.onClaim,
+  });
+
+  final RewardStatus? state;
+  final bool busy;
+  final VoidCallback onClaim;
+
+  @override
+  State<_ClaimFooter> createState() => _ClaimFooterState();
+}
+
+class _ClaimFooterState extends State<_ClaimFooter> {
+  late final Timer _clock;
+
+  @override
+  void initState() {
+    super.initState();
+    _clock = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => setState(() {}),
+    );
+  }
+
+  @override
+  void dispose() {
+    _clock.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.state;
+    final claimed = state?.claimedToday ?? false;
+    final remaining = state?.nextCheckInAt.difference(DateTime.now());
+    final open = remaining != null && remaining > Duration.zero;
+    final canClaim = open && !claimed && !widget.busy;
+    final minutes = open ? (remaining.inMilliseconds + 59999) ~/ 60000 : 0;
+    final hours = minutes ~/ 60;
+    final minutePart = minutes % 60;
+    final countdown = hours > 0
+        ? '$hours giờ $minutePart phút'
+        : '$minutes phút';
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        color: NeuroTheme.overlay,
+        border: Border(top: BorderSide(color: NeuroTheme.rule)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 5,
+          children: [
+            if (state != null)
+              Text(
+                open
+                    ? 'Còn $countdown ${claimed ? 'đến lượt nhận tiếp' : 'để nhận hôm nay'}.'
+                    : 'Đang chờ thông tin điểm danh ngày mới.',
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: NeuroTheme.muted),
+              ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(48, 48),
+                disabledBackgroundColor: claimed
+                    ? NeuroTheme.successFill
+                    : null,
+                disabledForegroundColor: claimed ? NeuroTheme.success : null,
+              ),
+              onPressed: canClaim ? widget.onClaim : null,
+              child: Text(
+                claimed
+                    ? 'Đã nhận'
+                    : state == null
+                    ? 'Nhận điểm'
+                    : 'Nhận ${state.checkInPoints} điểm',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+const _baseDayPoints = 10;
+
+int _dayPoints(int day) =>
+    _baseDayPoints +
+    (day == 3
+        ? 15
+        : day % 7 == 0
+        ? 30
+        : 0);
 
 class _RewardCalendar extends StatelessWidget {
   const _RewardCalendar({required this.state});
@@ -241,65 +455,21 @@ class _RewardCalendar extends StatelessWidget {
   Widget build(BuildContext context) {
     final current = state.streak + (state.claimedToday ? 0 : 1);
     final first = ((current - 1) ~/ 7) * 7 + 1;
-    final type = Theme.of(context).textTheme;
     return LayoutBuilder(
       builder: (context, bounds) {
-        final columns = bounds.maxWidth >= 520 ? 7 : 4;
-        final tileWidth = (bounds.maxWidth - (columns - 1) * 8) / columns;
+        const gap = 6.0;
+        final tileWidth = (bounds.maxWidth - gap * 2) / 3;
         return Wrap(
-          spacing: 8,
-          runSpacing: 8,
+          spacing: gap,
+          runSpacing: gap,
           children: [
             for (var day = first; day < first + 7; day++)
-              Semantics(
-                label:
-                    'Ngày $day, ${day == current ? 'hôm nay, ' : ''}${day <= state.streak ? 'đã nhận' : 'chưa nhận'}',
-                child: Container(
-                  width: tileWidth,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 4,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: day == current
-                        ? NeuroTheme.primaryContainer
-                        : NeuroTheme.inset,
-                    border: Border.all(
-                      color: day == current
-                          ? NeuroTheme.primary
-                          : NeuroTheme.rule,
-                    ),
-                    borderRadius: BorderRadius.circular(
-                      NeuroTheme.controlRadius,
-                    ),
-                  ),
-                  child: Column(
-                    spacing: 4,
-                    children: [
-                      Text(
-                        'Ngày $day',
-                        style: type.labelMedium,
-                        textAlign: TextAlign.center,
-                      ),
-                      Icon(
-                        day <= state.streak
-                            ? Icons.check_circle
-                            : day == 3 || day % 7 == 0
-                            ? Icons.card_giftcard
-                            : Icons.circle_outlined,
-                        size: 18,
-                        color: NeuroTheme.primary,
-                      ),
-                      Text(
-                        day == 3
-                            ? '+25'
-                            : day % 7 == 0
-                            ? '+40'
-                            : '+10',
-                        style: type.labelLarge,
-                      ),
-                    ],
-                  ),
+              SizedBox(
+                width: day % 7 == 0 ? bounds.maxWidth : tileWidth,
+                child: _RewardTile(
+                  day: day,
+                  current: current,
+                  streak: state.streak,
                 ),
               ),
           ],
@@ -309,12 +479,132 @@ class _RewardCalendar extends StatelessWidget {
   }
 }
 
-class _StreakFlame extends StatelessWidget {
-  const _StreakFlame({
+class _RewardTile extends StatelessWidget {
+  const _RewardTile({
+    required this.day,
+    required this.current,
+    required this.streak,
+  });
+
+  final int day;
+  final int current;
+  final int streak;
+
+  @override
+  Widget build(BuildContext context) {
+    final type = Theme.of(context).textTheme;
+    final today = day == current;
+    final taken = day <= streak;
+    final wide = day % 7 == 0;
+    final points = _dayPoints(day);
+    final milestone = points > _baseDayPoints;
+    final status = taken
+        ? 'Đã nhận'
+        : today
+        ? 'Có thể nhận'
+        : 'Sắp tới';
+    final (foreground, background, outline) = switch ((
+      taken,
+      today,
+      milestone,
+    )) {
+      (true, _, _) => (
+        NeuroTheme.success,
+        NeuroTheme.successFill,
+        NeuroTheme.success,
+      ),
+      (_, true, _) => (
+        NeuroTheme.onPrimaryContainer,
+        NeuroTheme.primaryContainer,
+        NeuroTheme.primary,
+      ),
+      (_, _, true) => (
+        NeuroTheme.sliding,
+        NeuroTheme.slidingFill,
+        NeuroTheme.rule,
+      ),
+      _ => (NeuroTheme.muted, NeuroTheme.card, NeuroTheme.rule),
+    };
+    final label = Text(
+      today ? 'Ngày $day · Hôm nay' : 'Ngày $day',
+      style: wide ? type.labelLarge : type.labelMedium,
+    );
+    final value = Text(
+      wide ? '+$points điểm' : '+$points',
+      style: wide
+          ? type.titleMedium?.copyWith(color: foreground)
+          : type.titleSmall,
+    );
+    final mark = Icon(
+      milestone
+          ? Icons.card_giftcard
+          : taken
+          ? Icons.check_circle
+          : today
+          ? Icons.today_outlined
+          : Icons.circle_outlined,
+      size: wide ? 26 : 16,
+      color: foreground,
+    );
+    final caption = Text(
+      status,
+      style: type.bodySmall?.copyWith(color: foreground),
+    );
+    return Semantics(
+      label: 'Ngày $day, ${today ? 'hôm nay, ' : ''}$status, $points điểm',
+      excludeSemantics: true,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 72),
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 7),
+        decoration: BoxDecoration(
+          color: background,
+          border: Border.all(color: outline),
+          borderRadius: BorderRadius.circular(NeuroTheme.controlRadius),
+        ),
+        alignment: Alignment.center,
+        child: DefaultTextStyle.merge(
+          style: TextStyle(color: foreground),
+          textAlign: TextAlign.center,
+          child: wide
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 8,
+                  children: [
+                    mark,
+                    Flexible(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [label, value, caption],
+                      ),
+                    ),
+                  ],
+                )
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    label,
+                    value,
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 3,
+                      children: [mark, caption],
+                    ),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class StreakFlame extends StatelessWidget {
+  const StreakFlame({
     required this.progress,
     required this.active,
     required this.milestone,
     required this.size,
+    super.key,
   });
   final double size;
   final Animation<double> progress;

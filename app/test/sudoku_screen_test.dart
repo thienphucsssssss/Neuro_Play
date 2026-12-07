@@ -40,13 +40,14 @@ void main() {
       await tester.tap(button);
       await tester.pumpAndSettle();
       expect(find.text('Xem số'), findsNothing);
-      await tester.tap(find.text('Điểm danh +10'));
+      await tester.tap(find.text('Nhận 10 điểm'));
       await tester.pump();
       expect(find.byIcon(Icons.auto_awesome), findsNWidgets(5));
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.auto_awesome), findsNothing);
       expect(rewards.balance, 10);
-      expect(find.text('Đã điểm danh hôm nay'), findsOneWidget);
+      final claimed = find.widgetWithText(FilledButton, 'Đã nhận');
+      expect(tester.widget<FilledButton>(claimed).onPressed, isNull);
       await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();
       await tester.ensureVisible(button);
@@ -294,7 +295,7 @@ final class _RewardsFixture implements SudokuApi, SudokuCoachApi, RewardsApi {
   @override
   Future<RewardStatus> rewards(String token) async => (
     localDate: '2026-12-05',
-    nextCheckInAt: DateTime.utc(2026, 12, 5),
+    nextCheckInAt: DateTime.now().add(const Duration(hours: 5)),
     balance: balance,
     streak: claimed ? 1 : 0,
     claimedToday: claimed,

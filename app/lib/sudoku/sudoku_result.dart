@@ -58,11 +58,13 @@ class SudokuResultView extends StatelessWidget {
     required this.completedAt,
     required this.onHome,
     required this.onReplay,
+    this.missionXp = 0,
     super.key,
   });
 
   final SudokuResult result;
   final PracticeProgress? progress;
+  final int missionXp;
   final DateTime completedAt;
   final VoidCallback onHome;
   final VoidCallback onReplay;
@@ -71,6 +73,9 @@ class SudokuResultView extends StatelessWidget {
   Widget build(BuildContext context) {
     final type = Theme.of(context).textTheme;
     final practice = progress;
+    final xp = (practice?.totalXp ?? 0) + missionXp;
+    final level = 1 + xp ~/ PracticeProgress.xpPerLevel;
+    final levelXp = xp % PracticeProgress.xpPerLevel;
     final outcome = Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
@@ -171,10 +176,10 @@ class SudokuResultView extends StatelessWidget {
           const Text('Số ván luyện tập trong tuần này.'),
           const Divider(height: 24),
           PracticeMeter(
-            label: 'Cấp ${practice.level} · +${PracticeProgress.xpPerRound} XP',
-            valueLabel:
-                '${practice.levelXp} / ${PracticeProgress.xpPerLevel} XP',
-            value: practice.levelXp / PracticeProgress.xpPerLevel,
+            label:
+                'Cấp $level · +${PracticeProgress.xpPerRound} XP luyện Sudoku',
+            valueLabel: '$levelXp / ${PracticeProgress.xpPerLevel} XP',
+            value: levelXp / PracticeProgress.xpPerLevel,
           ),
           const Divider(height: 24),
           Text(

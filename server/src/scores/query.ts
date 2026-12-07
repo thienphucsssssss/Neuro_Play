@@ -143,10 +143,12 @@ export async function scoreHistory(pool: Pool, userId: string, game: ScoreGame |
     game: ScoreGame;
     played: number | string;
     bestScore: number | null;
+    bestDurationSec: number | null;
     wins: number | string;
   }
   const [stats] = await pool.execute<Stats[]>(
     `SELECT g.code AS game, COUNT(s.session_id) AS played, MAX(s.score) AS bestScore,
+            CASE WHEN g.code = 'rubik' THEN MIN(s.duration_sec) END AS bestDurationSec,
             COALESCE(SUM(r.outcome = 'win'), 0) AS wins
      FROM games AS g LEFT JOIN scores AS s ON s.game_id = g.id AND s.user_id = CAST(? AS UNSIGNED)
      LEFT JOIN ranked_game_progress AS r ON r.session_id = s.session_id
@@ -161,8 +163,9 @@ export async function scoreHistory(pool: Pool, userId: string, game: ScoreGame |
         ...(entry.game === 'caro' ? { replayAvailable: Boolean(replayAvailable) } : {}),
         finishedAt: new Date(Number(finishedSeconds) * 1000).toISOString() };
     }),
-    stats: stats.map(({ game, played, bestScore, wins }) =>
-      ({ game, played: Number(played), bestScore, wins: Number(wins) })),
+    stats: stats.map(({ game, played, bestScore, bestDurationSec, wins }) =>
+      ({ game, played: Number(played), bestScore, wins: Number(wins),
+        ...(game === 'rubik' ? { bestDurationSec } : {}) })),
     nextPage: rows.length > scorePageSize ? page + 1 : null,
   };
 }

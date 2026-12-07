@@ -13,8 +13,9 @@ final class PracticeProgress {
   static const xpPerRound = 30;
   static const xpPerLevel = 100;
 
-  int get level => 1 + _rounds.length * xpPerRound ~/ xpPerLevel;
-  int get levelXp => _rounds.length * xpPerRound % xpPerLevel;
+  int get totalXp => _rounds.length * xpPerRound;
+  int get level => 1 + totalXp ~/ xpPerLevel;
+  int get levelXp => totalXp % xpPerLevel;
 
   bool contains(String sessionId) => _rounds.containsKey(sessionId);
 

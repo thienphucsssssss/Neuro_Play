@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -9,12 +10,12 @@ import 'chat/chat_controller.dart';
 import 'chat/chat_inbox_screen.dart';
 import 'core/daily_progress.dart';
 import 'core/daily_progress_widgets.dart';
+import 'core/home_progress.dart';
 import 'core/neuro_theme.dart';
 import 'core/practice_progress.dart';
-import 'core/practice_widgets.dart';
 import 'core/rewards_api.dart';
-import 'core/rewards_panel.dart';
 import 'games/caro/duel/caro_duel_lobby.dart';
+import 'games/game_widgets.dart';
 import 'games/ranked/ranked_screen.dart';
 import 'games/rubik/cube_entry_screen.dart';
 import 'games/rubik/cube_ranked_api.dart';
@@ -23,9 +24,11 @@ import 'games/rubik/cube_solve_api.dart';
 import 'matches/match_api.dart';
 import 'matches/match_controller.dart';
 import 'matches/sudoku_challenge_entry.dart';
+import 'scores/caro_leaderboard_api.dart';
 import 'scores/competition_api.dart';
 import 'scores/leaderboard_pane.dart';
 import 'scores/profile_pane.dart';
+import 'scores/score_widgets.dart';
 import 'sudoku/sudoku_api.dart';
 import 'sudoku/sudoku_puzzle.dart';
 import 'sudoku/sudoku_screen.dart';
@@ -54,6 +57,10 @@ class _GameHomeState extends State<GameHome> {
   RewardsController? _rewards;
   DailyProgressController? _dailyProgress;
   late Future<void> _load;
+  Future<ScoreHistoryPage>? _scoreHighlights;
+  Future<LeaderboardPage>? _caroHighlight;
+  Future<SudokuRecommendation>? _sudokuHighlight;
+  CancelToken? _recommendationRequest;
   Future<void> _writes = Future<void>.value();
   PracticeProgress? _progress;
   bool _loadFailed = false;
@@ -97,14 +104,15 @@ class _GameHomeState extends State<GameHome> {
     }
     _store = PracticeStore(auth.user!.id);
     _load = _loadPractice();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refreshHighlights();
+    });
     _lifecycle = AppLifecycleListener(
       onResume: () {
         _matches?.setForeground(true);
         _chat?.setForeground(true);
         unawaited(auth.reloadProfile());
-        _refreshDailyProgress();
-        if (_rewards case final rewards?) unawaited(rewards.refresh());
-        setState(() {});
+        _refreshHomeProgress();
       },
       onHide: () => _chat?.setForeground(false),
       onPause: () {
@@ -120,6 +128,7 @@ class _GameHomeState extends State<GameHome> {
     _matches?.dispose();
     _chat?.dispose();
     _rewards?.dispose();
+    _recommendationRequest?.cancel();
     _dailyProgress?.dispose();
     super.dispose();
   }
@@ -147,7 +156,7 @@ class _GameHomeState extends State<GameHome> {
   PracticeProgress? _record(SudokuResult result, DateTime now) {
     final previous = _progress;
     if (!mounted || previous == null) return null;
-    final progress = previous.record(result.sessionId, now);
+    final progress = previous.record(result.sessionId, _vietnamDay(now));
     if (identical(previous, progress)) return progress;
     setState(() => _progress = progress);
     _savePractice(progress);
@@ -156,12 +165,12 @@ class _GameHomeState extends State<GameHome> {
 
   Future<void> _play({SudokuDifficulty? difficulty}) async {
     final auth = context.read<AuthController>();
-    if (_openingSudoku || auth.busy) return;
+    if (_openingSudoku || auth.phase != AuthPhase.signedIn) return;
     final navigator = Navigator.of(context);
     _openingSudoku = true;
     try {
       await _load;
-      if (!mounted || auth.busy) return;
+      if (!mounted || auth.phase != AuthPhase.signedIn) return;
       await navigator.push<void>(
         MaterialPageRoute<void>(
           builder: (_) => SudokuScreen(
@@ -170,6 +179,7 @@ class _GameHomeState extends State<GameHome> {
             rewards: _rewards,
             initialDifficulty: difficulty,
             recordPractice: _record,
+            dailyProgress: _dailyProgress,
             challengeEntry: switch (_matches) {
               final matches? => SudokuChallengeEntry(controller: matches),
               null => null,
@@ -179,8 +189,7 @@ class _GameHomeState extends State<GameHome> {
       );
     } finally {
       _openingSudoku = false;
-      _refreshDailyProgress();
-      if (mounted && _rewards != null) unawaited(_rewards!.refresh());
+      _refreshHomeProgress();
     }
   }
 
@@ -192,10 +201,34 @@ class _GameHomeState extends State<GameHome> {
     });
   }
 
-  void _refreshDailyProgress() {
-    if (_dailyProgress case final progress? when mounted) {
-      unawaited(progress.refresh());
-    }
+  void _refreshHomeProgress() {
+    if (!mounted) return;
+    if (_dailyProgress case final progress?) unawaited(progress.refresh());
+    if (_rewards case final rewards?) unawaited(rewards.refresh());
+    _refreshHighlights();
+  }
+
+  void _refreshHighlights() {
+    final auth = context.read<AuthController>();
+    final competition = widget.competitionApi;
+    final sudoku = widget.sudokuApi;
+    _recommendationRequest?.cancel();
+    final request = _recommendationRequest = CancelToken();
+    setState(() {
+      _scoreHighlights = auth.requestWithSession(
+        (token) => competition.scoreHistory(token, null, 1),
+      );
+      if (competition case final CaroLeaderboardApi api) {
+        _caroHighlight = auth.requestWithSession(
+          (token) => api.caroEloLeaderboard(token, ScoreScope.global, 1),
+        );
+      }
+      if (sudoku case final SudokuRecommendationApi api) {
+        _sudokuHighlight = auth.requestWithSession(
+          (token) => api.sudokuRecommendation(token, request),
+        );
+      }
+    });
   }
 
   Future<void> _openGame(ScoreGame game, {bool ranked = false}) async {
@@ -212,12 +245,12 @@ class _GameHomeState extends State<GameHome> {
                 game: game,
                 api: widget.competitionApi,
                 authorize: auth.requestWithSession,
-                onRankedReturn: _refreshDailyProgress,
+                onRankedReturn: _refreshHomeProgress,
                 caroDuel: game == ScoreGame.caro ? _buildCaroDuel : null,
               ),
       ),
     );
-    _refreshDailyProgress();
+    _refreshHomeProgress();
   }
 
   Widget _buildCaroDuel(BuildContext context) => CaroDuelLobby(
@@ -263,9 +296,9 @@ class _GameHomeState extends State<GameHome> {
     if (mounted && game != null) await _openGame(game, ranked: true);
   }
 
-  void _openCube(CubeSolveApi api) {
+  Future<void> _openCube(CubeSolveApi api) async {
     final auth = context.read<AuthController>();
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => CubeEntryScreen(
           ranked: switch (api) {
@@ -280,66 +313,58 @@ class _GameHomeState extends State<GameHome> {
         ),
       ),
     );
+    _refreshHomeProgress();
   }
 
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthController>();
     final cubeApi = context.watch<CubeSolveApi?>();
-    final today = DateTime.now();
+    final today = _vietnamDay(DateTime.now());
     final progress = _progress;
-    final daily = _dailyProgress == null
-        ? _DailyChallenge(
-            completed: progress?.practicedOn(today) ?? false,
-            onPlay: auth.busy
-                ? null
-                : () => _play(difficulty: SudokuDifficulty.medium),
-          )
-        : null;
-    final practice = _practice(today, progress);
     return Scaffold(
       appBar: AppBar(
         actions: [
           if (_dailyProgress case final controller? when _destination == 0)
-            IconButton(
-              tooltip: 'Nhiệm vụ hôm nay',
-              onPressed: () => _openDailyMissions(controller),
-              style: IconButton.styleFrom(
-                minimumSize: const Size.square(NeuroTheme.touch),
-                foregroundColor: NeuroTheme.primary,
-              ),
-              icon: const Icon(Icons.assignment_outlined),
-            ),
-          if (_destination == 0 && _chat != null)
             ListenableBuilder(
-              listenable: _chat!,
+              listenable: controller,
               builder: (context, _) {
-                final chat = _chat!;
-                return IconButton(
-                  tooltip: chat.unread == 0
-                      ? 'Tin nhắn'
-                      : 'Tin nhắn, ${chat.unread} tin chưa đọc',
-                  onPressed: () => Navigator.of(context).push<void>(
-                    MaterialPageRoute<void>(
-                      builder: (_) => ChatInboxScreen(controller: chat),
-                    ),
-                  ),
-                  icon: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      const Icon(Icons.chat_bubble_outline_rounded),
-                      if (chat.unread > 0)
-                        Positioned(
-                          top: -8,
-                          right: -9,
-                          child: ExcludeSemantics(
-                            child: ChatUnreadBadge(chat.unread),
-                          ),
-                        ),
-                    ],
-                  ),
+                final data = controller.progress;
+                return _HomeAction(
+                  title: 'Nhiệm vụ',
+                  tooltip: 'Nhiệm vụ hôm nay',
+                  badgeLabel: data == null
+                      ? null
+                      : 'Đã hoàn thành ${data.completedTaskCount} trên ${data.tasks.length} nhiệm vụ',
+                  badge: data == null
+                      ? null
+                      : '${data.completedTaskCount}/${data.tasks.length}',
+                  icon: Icons.assignment_outlined,
+                  onTap: () => _openDailyMissions(controller),
                 );
               },
+            ),
+          if (_chat case final chat? when _destination == 0)
+            ListenableBuilder(
+              listenable: chat,
+              builder: (context, _) => _HomeAction(
+                title: 'Tin nhắn',
+                tooltip: 'Tin nhắn',
+                icon: Icons.chat_bubble_outline_rounded,
+                badgeLabel: chat.unread > 0
+                    ? '${chat.unread} tin chưa đọc'
+                    : null,
+                badge: chat.unread == 0
+                    ? null
+                    : chat.unread > 99
+                    ? '99+'
+                    : '${chat.unread}',
+                onTap: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ChatInboxScreen(controller: chat),
+                  ),
+                ),
+              ),
             ),
         ],
         title: switch (_destination) {
@@ -354,7 +379,13 @@ class _GameHomeState extends State<GameHome> {
                 size: 27,
               ),
               SizedBox(width: 8),
-              Flexible(child: Text('Neuro Play')),
+              Flexible(
+                child: Text(
+                  'Neuro Play',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ],
           ),
         },
@@ -371,15 +402,68 @@ class _GameHomeState extends State<GameHome> {
                     : NeuroTheme.gutter;
                 return SingleChildScrollView(
                   primary: false,
-                  padding: EdgeInsets.fromLTRB(gutter, 16, gutter, 32),
+                  padding: EdgeInsets.fromLTRB(gutter, 12, gutter, 24),
                   child: Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 560),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          ListenableBuilder(
+                            listenable: Listenable.merge([
+                              _dailyProgress,
+                              _rewards,
+                            ]),
+                            builder: (context, _) {
+                              final missions = _dailyProgress;
+                              final daily = missions?.progress;
+                              final completed =
+                                  (progress?.practicedOn(today) ?? false) ||
+                                  (daily != null &&
+                                      DateUtils.isSameDay(
+                                        DateTime.tryParse(daily.localDate),
+                                        today,
+                                      ) &&
+                                      daily.tasks.any(
+                                        (task) =>
+                                            task.code == 'sudoku' &&
+                                            task.completed >= task.target,
+                                      ));
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                spacing: 10,
+                                children: [
+                                  HomeProgress(
+                                    today: today,
+                                    practice: progress,
+                                    missionXp: daily?.missionXp,
+                                    weekPlayedDates: {
+                                      ...?daily?.weekPlayedDates,
+                                      if (completed) today,
+                                    },
+                                    rewards: _rewards,
+                                  ),
+                                  _DailyChallenge(
+                                    completed: completed,
+                                    onOpen: completed
+                                        ? missions == null
+                                              ? null
+                                              : () =>
+                                                    _openDailyMissions(missions)
+                                        : () => _play(
+                                            difficulty: SudokuDifficulty.medium,
+                                          ),
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 10),
                           _GameLibrary(
-                            onSudoku: auth.busy ? null : _play,
+                            stats: _scoreHighlights,
+                            recommendation: _sudokuHighlight,
+                            caro: _caroHighlight,
+                            onSudoku: _play,
                             matches: _matches,
                             onCube: cubeApi == null
                                 ? null
@@ -387,16 +471,19 @@ class _GameHomeState extends State<GameHome> {
                             onPuzzle: () => _openGame(ScoreGame.puzzle),
                             onCaro: () => _openGame(ScoreGame.caro),
                           ),
-                          if (_rewards case final rewards?) ...[
-                            const SizedBox(height: 12),
-                            RewardsPanel(controller: rewards),
-                          ],
-                          if (daily != null) ...[
-                            const SizedBox(height: 16),
-                            daily,
-                          ],
-                          const SizedBox(height: 16),
-                          practice,
+                          if (_saveFailed && progress != null)
+                            TextButton(
+                              onPressed: () => _savePractice(progress),
+                              child: const Text('Lưu lại tiến độ'),
+                            ),
+                          if (_loadFailed)
+                            TextButton(
+                              onPressed: () {
+                                setState(() => _loadFailed = false);
+                                _load = _loadPractice();
+                              },
+                              child: const Text('Tải lại tiến độ'),
+                            ),
                           if (auth.message case final message?) ...[
                             const SizedBox(height: 12),
                             Semantics(liveRegion: true, child: Text(message)),
@@ -459,209 +546,184 @@ class _GameHomeState extends State<GameHome> {
       ),
     );
   }
+}
 
-  Widget _practice(DateTime today, PracticeProgress? progress) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 12),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Text('Tiến độ Sudoku trên thiết bị'),
-        const SizedBox(height: 4),
-        if (progress != null) ...[
-          Text(
-            progress.streak(today) == 0
-                ? 'Bắt đầu chuỗi luyện tập'
-                : 'Chuỗi luyện Sudoku · ${progress.streak(today)} ngày',
-            style: Theme.of(context).textTheme.headlineSmall,
+DateTime _vietnamDay(DateTime now) {
+  final day = now.toUtc().add(const Duration(hours: 7));
+  return DateTime(day.year, day.month, day.day);
+}
+
+class _HomeAction extends StatelessWidget {
+  const _HomeAction({
+    required this.title,
+    required this.tooltip,
+    required this.icon,
+    required this.onTap,
+    this.badge,
+    this.badgeLabel,
+  });
+
+  final String title;
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onTap;
+  final String? badge;
+  final String? badgeLabel;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: tooltip,
+    excludeFromSemantics: true,
+    child: Semantics(
+      button: true,
+      label: badgeLabel == null ? tooltip : '$tooltip, $badgeLabel',
+      onTap: onTap,
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: SizedBox(
+          width: 68,
+          height: 48,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            spacing: 2,
+            children: [
+              SizedBox(
+                height: 21,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  spacing: 2,
+                  children: [
+                    Icon(icon, color: NeuroTheme.primary, size: 18),
+                    if (badge case final count?)
+                      Flexible(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(9),
+                            color: NeuroTheme.primaryContainer,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 2,
+                            ),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                count,
+                                style: Theme.of(context).textTheme.labelMedium,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              SizedBox(
+                height: 17,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    title,
+                    style: Theme.of(context).textTheme.labelMedium,
+                  ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 12),
-          PracticeWeek(progress: progress, today: today),
-          const SizedBox(height: 16),
-          PracticeMeter(
-            label: 'Cấp ${progress.level}',
-            valueLabel:
-                '${progress.levelXp} / ${PracticeProgress.xpPerLevel} XP',
-            value: progress.levelXp / PracticeProgress.xpPerLevel,
-          ),
-          if (_saveFailed) ...[
-            const SizedBox(height: 8),
-            const Text('Chưa thể lưu tiến độ trên thiết bị.'),
-            TextButton(
-              onPressed: () => _savePractice(progress),
-              child: const Text('Lưu lại tiến độ'),
-            ),
-          ],
-        ] else if (_loadFailed) ...[
-          const Text('Chưa đọc được tiến độ trên thiết bị.'),
-          TextButton(
-            onPressed: () => setState(() {
-              _loadFailed = false;
-              _load = _loadPractice();
-            }),
-            child: const Text('Tải lại tiến độ'),
-          ),
-        ] else
-          const LinearProgressIndicator(semanticsLabel: 'Đang tải tiến độ'),
-      ],
+        ),
+      ),
     ),
   );
 }
 
 class _DailyChallenge extends StatelessWidget {
-  const _DailyChallenge({required this.completed, required this.onPlay});
+  const _DailyChallenge({required this.completed, required this.onOpen});
 
   final bool completed;
-  final VoidCallback? onPlay;
+  final VoidCallback? onOpen;
 
   @override
   Widget build(BuildContext context) {
     final type = Theme.of(context).textTheme;
-    const foreground = NeuroTheme.onPrimary;
-    return Container(
-      padding: const EdgeInsets.all(20),
+    final foreground = completed ? NeuroTheme.success : NeuroTheme.onPrimary;
+    const actionSize = Size(NeuroTheme.touch, NeuroTheme.touch);
+    const actionPadding = EdgeInsets.symmetric(horizontal: 10, vertical: 8);
+    return DecoratedBox(
       decoration: BoxDecoration(
-        color: NeuroTheme.primary,
-        borderRadius: BorderRadius.circular(NeuroTheme.sheetRadius),
+        color: completed ? NeuroTheme.successFill : NeuroTheme.primaryPressed,
+        borderRadius: BorderRadius.circular(NeuroTheme.cardRadius),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Semantics(
-            header: true,
-            child: Text(
-              completed ? 'Thử thách hôm nay · Đã xong' : 'Thử thách hôm nay',
-              style: type.labelLarge?.copyWith(color: foreground),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        child: Row(
+          spacing: 9,
+          children: [
+            Icon(
+              completed
+                  ? Icons.check_circle_outline
+                  : Icons.auto_awesome_outlined,
+              color: completed ? foreground : const Color(0xFFFFD77A),
+              size: 25,
             ),
-          ),
-          LayoutBuilder(
-            builder: (context, bounds) => Row(
-              spacing: 8,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Sudoku',
-                        style: type.displaySmall?.copyWith(color: foreground),
-                      ),
-                      Text(
-                        'Mức vừa · Suy luận logic',
-                        style: type.bodyMedium?.copyWith(color: foreground),
-                      ),
-                    ],
-                  ),
-                ),
-                if (bounds.maxWidth >= 248 &&
-                    MediaQuery.textScalerOf(context).scale(16) < 22)
-                  ExcludeSemantics(
-                    child: _DailyArt(
-                      size: (bounds.maxWidth * .34).clamp(88.0, 132.0),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          OutlinedButton.icon(
-            onPressed: onPlay,
-            style: OutlinedButton.styleFrom(
-              backgroundColor: foreground,
-              foregroundColor: NeuroTheme.onPrimaryContainer,
-              minimumSize: const Size(NeuroTheme.touch, NeuroTheme.touch),
-              side: const BorderSide(color: foreground),
-            ),
-            iconAlignment: IconAlignment.end,
-            icon: const Icon(Icons.arrow_forward, size: 18),
-            label: Text(
-              completed ? 'Chơi lại' : 'Chơi ngay',
-              semanticsLabel: completed
-                  ? 'Chơi lại thử thách Sudoku hôm nay'
-                  : 'Chơi thử thách Sudoku hôm nay',
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _DailyArt extends StatelessWidget {
-  const _DailyArt({required this.size});
-
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    const digits = ['2', '', '9', '', '', '4', '', '6', '3'];
-    final tile = size * .23;
-    return SizedBox.square(
-      dimension: size,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Transform.rotate(
-            angle: -.22,
-            child: SizedBox(
-              width: tile * 3 + 8,
-              child: Wrap(
-                spacing: 4,
-                runSpacing: 4,
+            Expanded(
+              flex: 3,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (var index = 0; index < digits.length; index++)
-                    Container(
-                      width: tile,
-                      height: tile,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: index == 0 || index == 8
-                            ? NeuroTheme.primaryContainer
-                            : NeuroTheme.primaryPressed,
-                        border: Border.all(color: NeuroTheme.primaryContainer),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        digits[index],
-                        style: TextStyle(
-                          color: index == 0 || index == 8
-                              ? NeuroTheme.onPrimaryContainer
-                              : NeuroTheme.onPrimary,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
+                  Text(
+                    'Thử thách hôm nay',
+                    style: type.titleMedium?.copyWith(color: foreground),
+                  ),
+                  Text(
+                    completed ? 'Sudoku · Đã hoàn thành' : 'Sudoku · Mức Vừa',
+                    style: type.bodyMedium?.copyWith(color: foreground),
+                  ),
                 ],
               ),
             ),
-          ),
-          Positioned(
-            right: size * .10,
-            top: size * .12,
-            child: Transform.rotate(
-              angle: .18,
-              child: Container(
-                width: size * .36,
-                height: size * .36,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: NeuroTheme.sudokuFill,
-                  borderRadius: BorderRadius.circular(8),
-                  border: const Border(
-                    bottom: BorderSide(color: NeuroTheme.sudoku, width: 4),
-                  ),
-                ),
-                child: Text(
-                  '7',
-                  style: TextStyle(
-                    fontSize: size * .19,
-                    fontWeight: FontWeight.w700,
-                    color: NeuroTheme.sudoku,
-                  ),
-                ),
+            Expanded(
+              flex: 2,
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: completed
+                    ? OutlinedButton(
+                        onPressed: onOpen,
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: actionSize,
+                          padding: actionPadding,
+                          foregroundColor: NeuroTheme.success,
+                          backgroundColor: Colors.transparent,
+                          side: BorderSide(
+                            color: foreground.withValues(alpha: .5),
+                          ),
+                        ),
+                        child: const Text(
+                          'Xem lại',
+                          semanticsLabel: 'Xem lại nhiệm vụ hôm nay',
+                          textAlign: TextAlign.center,
+                        ),
+                      )
+                    : FilledButton.tonal(
+                        onPressed: onOpen,
+                        style: FilledButton.styleFrom(
+                          minimumSize: actionSize,
+                          padding: actionPadding,
+                          foregroundColor: NeuroTheme.onPrimaryContainer,
+                          backgroundColor: NeuroTheme.onPrimary,
+                        ),
+                        child: const Text(
+                          'Chơi',
+                          semanticsLabel: 'Chơi thử thách Sudoku hôm nay',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -669,6 +731,9 @@ class _DailyArt extends StatelessWidget {
 
 class _GameLibrary extends StatelessWidget {
   const _GameLibrary({
+    required this.stats,
+    required this.recommendation,
+    required this.caro,
     required this.onSudoku,
     required this.matches,
     required this.onCube,
@@ -676,6 +741,9 @@ class _GameLibrary extends StatelessWidget {
     required this.onCaro,
   });
 
+  final Future<ScoreHistoryPage>? stats;
+  final Future<SudokuRecommendation>? recommendation;
+  final Future<LeaderboardPage>? caro;
   final VoidCallback? onSudoku;
   final MatchController? matches;
   final VoidCallback? onCube;
@@ -683,61 +751,110 @@ class _GameLibrary extends StatelessWidget {
   final VoidCallback onCaro;
 
   @override
-  Widget build(BuildContext context) {
-    Widget sudoku([String? notice]) => _GameTile(
-      asset: 'sudoku',
-      title: 'Sudoku',
-      skill: 'Suy luận logic',
-      notice: notice,
-      accent: NeuroTheme.sudoku,
-      background: NeuroTheme.sudokuFill,
-      onTap: onSudoku,
-    );
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 10,
-      children: [
-        Text('Chọn trò chơi', style: Theme.of(context).textTheme.headlineSmall),
-        _GameTileRow(
-          left: switch (matches) {
-            final controller? => ListenableBuilder(
-              listenable: controller,
-              builder: (_, _) =>
-                  sudoku(SudokuChallengeEntry.notice(controller)),
+  Widget build(BuildContext context) => FutureBuilder(
+    future: stats,
+    builder: (context, snapshot) {
+      final rubik = snapshot.data?.stats
+          .where((row) => row.game == ScoreGame.rubik)
+          .firstOrNull;
+      final puzzle = snapshot.data?.stats
+          .where((row) => row.game == ScoreGame.puzzle)
+          .firstOrNull;
+      final dataUnavailable = snapshot.hasError
+          ? 'Chưa tải được thành tích'
+          : 'Đang tải thành tích';
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [
+          Text(
+            'Chọn trò chơi',
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
+          _GameTileRow(
+            left: FutureBuilder(
+              future: recommendation,
+              builder: (context, snapshot) {
+                final suggestion = snapshot.data;
+                final metric = suggestion != null
+                    ? 'Mức đề xuất · ${suggestion.difficulty.label}'
+                    : snapshot.connectionState == ConnectionState.waiting
+                    ? 'Đang tải đề xuất'
+                    : 'Chọn độ khó để chơi';
+                Widget sudoku([String? notice]) => _GameTile(
+                  asset: 'sudoku',
+                  title: 'Sudoku',
+                  skill: 'Rèn suy luận',
+                  metric: metric,
+                  notice: notice,
+                  accent: NeuroTheme.sudoku,
+                  background: NeuroTheme.sudokuFill,
+                  onTap: onSudoku,
+                );
+                return switch (matches) {
+                  final controller? => ListenableBuilder(
+                    listenable: controller,
+                    builder: (_, _) =>
+                        sudoku(SudokuChallengeEntry.notice(controller)),
+                  ),
+                  null => sudoku(),
+                };
+              },
             ),
-            null => sudoku(),
-          },
-          right: _GameTile(
-            asset: 'rubik',
-            title: 'Rubik 3×3',
-            skill: 'Suy luận logic',
-            accent: NeuroTheme.cube,
-            background: NeuroTheme.cubeFill,
-            onTap: onCube,
+            right: _GameTile(
+              asset: 'rubik',
+              title: 'Rubik 3×3',
+              skill: 'Rèn hình dung khối',
+              metric: switch (rubik?.bestDurationSec) {
+                final seconds? =>
+                  'Tốt nhất · ${roundTime(Duration(seconds: seconds))}',
+                null when rubik != null && rubik.played > 0 =>
+                  'Chưa có thời gian tốt nhất',
+                _ when snapshot.hasData => 'Chưa có kỷ lục',
+                _ => dataUnavailable,
+              },
+              accent: NeuroTheme.cube,
+              background: NeuroTheme.cubeFill,
+              onTap: onCube,
+            ),
           ),
-        ),
-        _GameTileRow(
-          left: _GameTile(
-            asset: 'puzzle',
-            title: 'Xếp hình',
-            skill: 'Tư duy không gian',
-            accent: NeuroTheme.sliding,
-            background: NeuroTheme.slidingFill,
-            onTap: onPuzzle,
+          _GameTileRow(
+            left: _GameTile(
+              asset: 'puzzle',
+              title: 'Xếp hình',
+              skill: 'Tư duy không gian',
+              metric: switch (puzzle?.bestScore) {
+                final score? => 'Cao nhất · ${scoreNumber(score)} điểm',
+                _ when snapshot.hasData => 'Chưa có điểm xếp hạng',
+                _ => dataUnavailable,
+              },
+              accent: NeuroTheme.sliding,
+              background: NeuroTheme.slidingFill,
+              onTap: onPuzzle,
+            ),
+            right: FutureBuilder(
+              future: caro,
+              builder: (context, snapshot) => _GameTile(
+                asset: 'caro',
+                title: 'Cờ Caro',
+                skill: 'Đọc thế cờ',
+                metric: switch (snapshot.data?.me?.score) {
+                  final rating? => 'Đối kháng · ${scoreNumber(rating)} ELO',
+                  _ when snapshot.hasError => 'Chưa tải được ELO',
+                  _ when snapshot.connectionState == ConnectionState.waiting =>
+                    'Đang tải ELO',
+                  _ => 'Chưa có hạng ELO',
+                },
+                accent: NeuroTheme.caro,
+                background: NeuroTheme.caroFill,
+                onTap: onCaro,
+              ),
+            ),
           ),
-          right: _GameTile(
-            asset: 'caro',
-            title: 'Cờ Caro',
-            skill: 'Chiến thuật',
-            accent: NeuroTheme.caro,
-            background: NeuroTheme.caroFill,
-            onTap: onCaro,
-          ),
-        ),
-      ],
-    );
-  }
+        ],
+      );
+    },
+  );
 }
 
 class _GameTileRow extends StatelessWidget {
@@ -764,6 +881,7 @@ class _GameTile extends StatelessWidget {
     required this.asset,
     required this.title,
     required this.skill,
+    required this.metric,
     required this.accent,
     required this.background,
     required this.onTap,
@@ -773,6 +891,7 @@ class _GameTile extends StatelessWidget {
   final String asset;
   final String title;
   final String skill;
+  final String metric;
   final String? notice;
   final Color accent;
   final Color background;
@@ -791,30 +910,34 @@ class _GameTile extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 0, 8, 10),
+          padding: const EdgeInsets.fromLTRB(10, 5, 10, 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Image.asset(
                 'assets/home/$asset.png',
-                height: 86,
+                height: 78,
                 fit: BoxFit.contain,
                 excludeFromSemantics: true,
               ),
-              Row(
-                children: [
-                  Expanded(child: Text(title, style: type.titleMedium)),
-                  Icon(Icons.chevron_right, color: accent, size: 18),
-                ],
-              ),
+              Text(title, style: type.titleMedium),
               Text(
                 skill,
-                style: type.bodySmall?.copyWith(color: NeuroTheme.muted),
+                style: type.bodyLarge?.copyWith(color: NeuroTheme.ink),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                metric,
+                style: type.bodyLarge?.copyWith(
+                  color: accent,
+                  fontWeight: FontWeight.w600,
+                  height: 1.3,
+                ),
               ),
               if (notice case final message?)
                 Text(
                   message,
-                  style: type.labelMedium?.copyWith(color: NeuroTheme.primary),
+                  style: type.labelLarge?.copyWith(color: NeuroTheme.primary),
                 ),
             ],
           ),

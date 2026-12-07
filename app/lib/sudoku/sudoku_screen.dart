@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../auth/auth_controller.dart';
 import '../auth/auth_models.dart';
+import '../core/daily_progress.dart';
 import '../core/neuro_theme.dart';
 import '../core/practice_progress.dart';
 import '../core/rewards_api.dart';
@@ -27,6 +28,7 @@ class SudokuScreen extends StatefulWidget {
     this.initialDifficulty,
     this.recordPractice,
     this.challengeEntry,
+    this.dailyProgress,
     this.rewards,
     super.key,
   });
@@ -36,6 +38,7 @@ class SudokuScreen extends StatefulWidget {
   final SudokuDifficulty? initialDifficulty;
   final PracticeProgress? Function(SudokuResult, DateTime)? recordPractice;
   final Widget? challengeEntry;
+  final DailyProgressController? dailyProgress;
   final RewardsController? rewards;
 
   @override
@@ -122,6 +125,9 @@ class _SudokuScreenState extends State<SudokuScreen> {
     final now = DateTime.now();
     _completedAt = now;
     _practice = widget.recordPractice?.call(result, now);
+    if (widget.dailyProgress case final progress?) {
+      unawaited(progress.refresh());
+    }
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
@@ -338,17 +344,26 @@ class _SudokuScreenState extends State<SudokuScreen> {
     SudokuPhase.completed => _panel(
       maxWidth: 960,
       children: [
-        SudokuResultView(
-          result: _game.result!,
-          progress: _practice,
-          completedAt: _completedAt!,
-          onHome: _leave,
-          onReplay: _chooseAgain,
-        ),
+        if (widget.dailyProgress case final progress?)
+          ListenableBuilder(
+            listenable: progress,
+            builder: (_, _) => _resultView(progress.progress?.missionXp ?? 0),
+          )
+        else
+          _resultView(0),
       ],
     ),
     _ => _play(_game.board!),
   };
+
+  Widget _resultView(int missionXp) => SudokuResultView(
+    result: _game.result!,
+    progress: _practice,
+    missionXp: missionXp,
+    completedAt: _completedAt!,
+    onHome: _leave,
+    onReplay: _chooseAgain,
+  );
 
   Widget _panel({required List<Widget> children, double maxWidth = 440}) =>
       SingleChildScrollView(

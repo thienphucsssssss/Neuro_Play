@@ -349,6 +349,7 @@ final class GameScoreStats {
     required this.game,
     required this.played,
     required this.bestScore,
+    this.bestDurationSec,
     required this.wins,
   });
 
@@ -357,11 +358,13 @@ final class GameScoreStats {
     played: _get<int>(json, 'played'),
     bestScore: _get<int?>(json, 'bestScore'),
     wins: _get<int>(json, 'wins'),
+    bestDurationSec: json['bestDurationSec'] as int?,
   );
 
   final ScoreGame game;
   final int played;
   final int? bestScore;
+  final int? bestDurationSec;
   final int wins;
 }
 

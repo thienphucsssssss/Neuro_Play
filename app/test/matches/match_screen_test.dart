@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_tri_tue/auth/auth_controller.dart';
@@ -7,17 +8,54 @@ import 'package:game_tri_tue/auth/auth_models.dart';
 import 'package:game_tri_tue/core/api_client.dart';
 import 'package:game_tri_tue/core/daily_progress.dart';
 import 'package:game_tri_tue/core/neuro_theme.dart';
+import 'package:game_tri_tue/core/rewards_api.dart';
 import 'package:game_tri_tue/game_home.dart';
 import 'package:game_tri_tue/matches/elo_leaderboard_screen.dart';
 import 'package:game_tri_tue/matches/match_api.dart';
 import 'package:game_tri_tue/matches/match_controller.dart';
 import 'package:game_tri_tue/matches/match_screen.dart';
+import 'package:game_tri_tue/scores/competition_api.dart';
+import 'package:game_tri_tue/sudoku/sudoku_api.dart';
 import 'package:game_tri_tue/sudoku/sudoku_grid.dart';
 import 'package:game_tri_tue/sudoku/sudoku_puzzle.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 void main() {
+  testWidgets('reviews a completed daily challenge from its success card', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    FlutterSecureStorage.setMockInitialValues({});
+    final api = _Fixture();
+    final games = _PracticeApi()..sudokuDone = true;
+    final auth = AuthController(api: api, tokenStore: api);
+    await auth.login('guest', 'test password');
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AuthController>.value(
+        value: auth,
+        child: MaterialApp(
+          theme: NeuroTheme.light(),
+          home: GameHome(
+            sudokuApi: games,
+            competitionApi: games,
+            health: const SizedBox.shrink(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Sudoku · Đã hoàn thành'), findsOneWidget);
+    expect(find.text('Xem'), findsNothing);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Xem lại'));
+    await tester.pumpAndSettle();
+    expect(find.text('Nhiệm vụ hôm nay'), findsOneWidget);
+    expect(find.text('1/2 hoàn thành'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('opens the challenge only from the Sudoku game', (tester) async {
     await tester.binding.setSurfaceSize(const Size(320, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -44,7 +82,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Thách đấu Sudoku'), findsNothing);
     expect(find.text('Thách đấu 1 đấu 1'), findsNothing);
-    final missionButton = find.byTooltip('Nhiệm vụ hôm nay');
+    final missionButton = find
+        .ancestor(of: find.text('Nhiệm vụ'), matching: find.byType(InkWell))
+        .first;
     final sudokuMission = find.text('Giải một ván Sudoku');
     final rankedMission = find.text('Hoàn thành một ván Xếp hình hoặc Caro');
     final library = find.text('Chọn trò chơi');
@@ -57,7 +97,15 @@ void main() {
     expect(caro.dx, closeTo(cube.dx, 1));
     expect(puzzle.dy, greaterThan(sudoku.dy));
     expect(tester.getTopLeft(library).dy, lessThan(sudoku.dy));
-    final progress = find.text('Tiến độ Sudoku trên thiết bị');
+    final progress = find.text('Luyện tuần này');
+    final challenge = find.text('Thử thách hôm nay');
+    expect(find.text('Tiến độ Sudoku trên thiết bị'), findsNothing);
+    expect(find.text('Bắt đầu chuỗi luyện tập'), findsNothing);
+    expect(find.text('Chưa có kỷ lục'), findsOneWidget);
+    expect(find.text('Cao nhất · 1.280 điểm'), findsOneWidget);
+    expect(find.text('Chưa có hạng ELO'), findsOneWidget);
+    expect(find.text('Mức đề xuất · Vừa'), findsOneWidget);
+    expect(find.text('Chuỗi điểm danh'), findsOneWidget);
     expect(sudokuMission, findsNothing);
     expect(rankedMission, findsNothing);
     expect(
@@ -65,13 +113,17 @@ void main() {
       greaterThanOrEqualTo(48),
     );
     expect(
-      tester.getTopLeft(library).dy,
-      lessThan(tester.getTopLeft(progress).dy),
+      tester.getTopLeft(progress).dy,
+      lessThan(tester.getTopLeft(challenge).dy),
+    );
+    expect(
+      tester.getTopLeft(challenge).dy,
+      lessThan(tester.getTopLeft(library).dy),
     );
 
     await tester.tap(missionButton);
     await tester.pumpAndSettle();
-    expect(find.text('0/2'), findsOneWidget);
+    expect(find.text('0/2 hoàn thành'), findsOneWidget);
     expect(sudokuMission, findsOneWidget);
     expect(rankedMission, findsOneWidget);
     final closeMissions = find.byTooltip('Đóng nhiệm vụ');
@@ -85,7 +137,12 @@ void main() {
 
     await tester.tap(missionButton);
     await tester.pumpAndSettle();
-    await tester.tap(rankedMission);
+    await tester.tap(
+      find.descendant(
+        of: find.ancestor(of: rankedMission, matching: find.byType(Card)).first,
+        matching: find.text('Chơi'),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.text('Xếp hình · Xếp hạng'), findsOneWidget);
     expect(find.text('Cờ Caro · Xếp hạng'), findsOneWidget);
@@ -95,7 +152,12 @@ void main() {
 
     await tester.tap(missionButton);
     await tester.pumpAndSettle();
-    await tester.tap(sudokuMission);
+    await tester.tap(
+      find.descendant(
+        of: find.ancestor(of: sudokuMission, matching: find.byType(Card)).first,
+        matching: find.text('Chơi'),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.text('Chọn độ khó'), findsOneWidget);
     await tester.pageBack();
@@ -480,17 +542,78 @@ class _Channel implements MatchSocket {
 }
 
 class _PracticeApi extends ApiClient {
+  bool sudokuDone = false;
   @override
-  Future<DailyProgress> dailyProgress(String token) async =>
-      DailyProgress.fromJson({
-        'localDate': '2026-12-05',
-        'syncedAt': '2026-12-05T08:00:00Z',
-        'streak': 0,
-        'longestStreak': 0,
-        'tasks': [
-          {'code': 'sudoku', 'completed': 0, 'target': 1},
-          {'code': 'ranked', 'completed': 0, 'target': 1},
-        ],
-        'badges': [],
-      });
+  Future<ScoreHistoryPage> scoreHistory(
+    String token,
+    ScoreGame? game,
+    int page,
+  ) async => const ScoreHistoryPage(
+    entries: [],
+    stats: [
+      GameScoreStats(
+        game: ScoreGame.rubik,
+        played: 0,
+        bestScore: null,
+        wins: 0,
+      ),
+      GameScoreStats(
+        game: ScoreGame.puzzle,
+        played: 1,
+        bestScore: 1280,
+        wins: 0,
+      ),
+    ],
+    nextPage: null,
+  );
+
+  @override
+  Future<LeaderboardPage> caroEloLeaderboard(
+    String token,
+    ScoreScope scope,
+    int page, {
+    int? asOf,
+    String? scopeVersion,
+  }) async =>
+      const LeaderboardPage(entries: [], me: null, nextPage: null, asOf: 0);
+
+  @override
+  Future<SudokuRecommendation> sudokuRecommendation(
+    String accessToken,
+    CancelToken cancel,
+  ) async => const SudokuRecommendation(
+    difficulty: SudokuDifficulty.medium,
+    sampleCount: 4,
+    reason: SudokuRecommendationReason.steady,
+  );
+
+  @override
+  Future<RewardStatus> rewards(String token) async => (
+    localDate: '2026-12-05',
+    nextCheckInAt: DateTime.now().add(const Duration(hours: 1)),
+    balance: 10,
+    streak: 1,
+    claimedToday: false,
+    checkInPoints: 10,
+    hintCost: 5,
+    days: const <RewardDay>[],
+    nextBonusDay: 3,
+  );
+
+  @override
+  Future<DailyProgress> dailyProgress(String token) async {
+    final now = DateTime.now();
+    final today = now.toUtc().add(const Duration(hours: 7));
+    return DailyProgress.fromJson({
+      'localDate': today.toIso8601String().substring(0, 10),
+      'syncedAt': now.toIso8601String(),
+      'streak': 0,
+      'longestStreak': 0,
+      'tasks': [
+        {'code': 'sudoku', 'completed': sudokuDone ? 1 : 0, 'target': 1},
+        {'code': 'ranked', 'completed': 0, 'target': 1},
+      ],
+      'badges': [],
+    });
+  }
 }
