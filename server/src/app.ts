@@ -8,6 +8,7 @@ import { createSudokuRouter } from './sudoku/router.ts';
 import type { makeSudokuCoach } from './sudoku/coach.ts';
 import { createRankedRouter } from './ranked/router.ts';
 import { createScoresRouter } from './scores/router.ts';
+import { createFriendsRouter } from './friends/router.ts';
 import { createRubikRouter } from './rubik/router.ts';
 import type { SolveCube } from './rubik/contracts.ts';
 import { createMatchesRouter } from './matches/router.ts';
@@ -46,6 +47,7 @@ export function createApp(auth?: AuthOptions) {
     if (auth.solveCube) app.use('/api/games/rubik', createRubikRouter(authenticate, auth.solveCube, auth.pool));
     if (auth.matches) app.use('/api/matches', createMatchesRouter(auth.matches, authenticate));
     if (auth.chat) app.use('/api/chat', createChatRouter(auth.chat, authenticate));
+    app.use('/api/friends', createFriendsRouter(auth.pool, authenticate));
     app.use('/api', createScoresRouter(auth.pool, authenticate));
   }
 

@@ -7,6 +7,7 @@ import 'package:game_tri_tue/core/neuro_theme.dart';
 import 'package:game_tri_tue/games/caro/caro_board.dart';
 import 'package:game_tri_tue/scores/competition_api.dart';
 import 'package:game_tri_tue/scores/leaderboard_pane.dart';
+import 'package:game_tri_tue/scores/friends_api.dart';
 import 'package:game_tri_tue/scores/profile_pane.dart';
 import 'package:game_tri_tue/scores/score_paging.dart';
 import 'package:material_ui/material_ui.dart';
@@ -91,6 +92,46 @@ void main() {
       await tester.drag(scroll, const Offset(0, 360));
       await tester.pumpAndSettle();
       expect(api.calls.length, oldCount + 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'friends scope preserves filters and reloads after accepting a request',
+    (tester) async {
+      final api = _FriendsCompetition();
+      final auth = await _authenticate();
+      addTearDown(auth.dispose);
+      _smallWindow(tester);
+      await tester.pumpWidget(
+        _page(auth, LeaderboardPane(api: api, active: true)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Tuần'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tháng'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bạn bè'));
+      await tester.pumpAndSettle();
+      expect(api.lastFilter?.scope, ScoreScope.friends);
+      expect(api.lastFilter?.period, ScorePeriod.month);
+      expect(find.text('Bạn chưa có bạn bè.'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Quản lý bạn bè'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), 'thao_test');
+      await tester.tap(find.text('Gửi lời mời'));
+      await tester.pumpAndSettle();
+      expect(api.invited, ['thao_test']);
+      expect(find.text('@thao_test · Đã gửi'), findsOneWidget);
+      await tester.tap(find.text('Chấp nhận'));
+      await tester.pumpAndSettle();
+      expect(api.connection.status, FriendStatus.accepted);
+      await tester.tap(find.byTooltip('Đóng bạn bè'));
+      await tester.pumpAndSettle();
+      expect(find.text('Bạn chưa có bạn bè.'), findsNothing);
+      expect(find.text('Phúc'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -230,8 +271,9 @@ class _Competition implements CompetitionApi, CaroReplayApi {
     String token,
     ScoreFilter filter,
     int page,
-    int? asOf,
-  ) async {
+    int? asOf, {
+    String? scopeVersion,
+  }) async {
     calls.add((filter.game, page, asOf));
     lastFilter = filter;
     if (failLeaderboard) throw const AuthRequestException('Mất kết nối');
@@ -314,4 +356,87 @@ class _Competition implements CompetitionApi, CaroReplayApi {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FriendsCompetition extends _Competition implements FriendsApi {
+  final invited = <String>[];
+  var connection = const FriendConnection(
+    userId: 'friend',
+    username: 'phuc_test',
+    displayName: 'Phúc',
+    status: FriendStatus.incoming,
+  );
+
+  @override
+  Future<List<FriendConnection>> friends(String token) async => [
+    connection,
+    for (final username in invited)
+      FriendConnection(
+        userId: username,
+        username: username,
+        displayName: 'Thảo',
+        status: FriendStatus.outgoing,
+      ),
+  ];
+
+  @override
+  Future<void> inviteFriend(String token, String username) async =>
+      invited.add(username);
+
+  @override
+  Future<void> acceptFriend(String token, String userId) async {
+    connection = FriendConnection(
+      userId: userId,
+      username: connection.username,
+      displayName: connection.displayName,
+      status: FriendStatus.accepted,
+    );
+  }
+
+  @override
+  Future<void> removeFriend(
+    String token,
+    String userId,
+    FriendStatus status,
+  ) async => invited.remove(userId);
+
+  @override
+  Future<LeaderboardPage> leaderboard(
+    String token,
+    ScoreFilter filter,
+    int page,
+    int? asOf, {
+    String? scopeVersion,
+  }) async {
+    if (filter.scope == ScoreScope.global) {
+      return super.leaderboard(
+        token,
+        filter,
+        page,
+        asOf,
+        scopeVersion: scopeVersion,
+      );
+    }
+    lastFilter = filter;
+    final isAccepted = connection.status == FriendStatus.accepted;
+    return LeaderboardPage(
+      entries: isAccepted
+          ? const [
+              LeaderboardEntry(
+                userId: 'friend',
+                displayName: 'Phúc',
+                avatarUrl: null,
+                rank: 1,
+                score: 500,
+                durationSec: 40,
+                mine: false,
+              ),
+            ]
+          : const [],
+      me: null,
+      nextPage: null,
+      asOf: DateTime.now().millisecondsSinceEpoch,
+      friendsCount: isAccepted ? 1 : 0,
+    );
+  }
 }

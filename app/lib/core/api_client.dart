@@ -9,6 +9,7 @@ import '../games/rubik/cube_solve_api.dart';
 import '../matches/match_api.dart';
 import '../matches/match_socket.dart';
 import '../scores/competition_api.dart';
+import '../scores/friends_api.dart';
 import '../sudoku/sudoku_api.dart';
 import '../sudoku/sudoku_coach.dart';
 import '../sudoku/sudoku_puzzle.dart';
@@ -24,6 +25,7 @@ class ApiClient
         RewardsApi,
         DailyProgressApi,
         CompetitionApi,
+        FriendsApi,
         CaroReplayApi,
         CubeSolveApi,
         CubeRankedApi,
@@ -338,8 +340,9 @@ class ApiClient
     String token,
     ScoreFilter filter,
     int page,
-    int? asOf,
-  ) => _authorizedJson(
+    int? asOf, {
+    String? scopeVersion,
+  }) => _authorizedJson(
     '/api/leaderboard',
     token,
     LeaderboardPage.fromJson,
@@ -347,10 +350,64 @@ class ApiClient
       'game': filter.game.name,
       'difficulty': filter.difficulty.name,
       'period': filter.period.name,
+      'scope': filter.scope.name,
       'page': page,
       'asOf': ?asOf,
+      'scopeVersion': ?scopeVersion,
     },
   );
+
+  @override
+  Future<List<FriendConnection>> friends(String token) => _authorizedJson(
+    '/api/friends',
+    token,
+    (data) => switch (data['connections']) {
+      final List<Object?> connections => [
+        for (final row in connections)
+          if (row is Map<String, dynamic>)
+            FriendConnection.fromJson(row)
+          else
+            throw const FormatException('Invalid friend'),
+      ],
+      _ => throw const FormatException('Invalid friendships response'),
+    },
+  );
+
+  @override
+  Future<void> inviteFriend(String token, String username) => _friendAction(
+    '/api/friends',
+    token,
+    'POST',
+    body: {'username': username},
+  );
+
+  @override
+  Future<void> acceptFriend(String token, String userId) =>
+      _friendAction('/api/friends/$userId/accept', token, 'POST');
+
+  @override
+  Future<void> removeFriend(String token, String userId, FriendStatus status) =>
+      _friendAction(
+        '/api/friends/$userId?status=${status.name}',
+        token,
+        'DELETE',
+      );
+
+  Future<void> _friendAction(
+    String path,
+    String token,
+    String method, {
+    Map<String, String>? body,
+  }) => _request(() async {
+    await _http.request<void>(
+      path,
+      data: body,
+      options: Options(
+        method: method,
+        headers: {'Authorization': 'Bearer $token'},
+      ),
+    );
+  });
 
   @override
   Future<ScoreHistoryPage> scoreHistory(
