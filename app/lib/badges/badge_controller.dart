@@ -1,0 +1,226 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import 'badge_models.dart';
+
+abstract interface class BadgeApi {
+  Future<BadgeSnapshot> badgeSnapshot(String token);
+  Future<int> claimBadge(String token, String eventId);
+  Future<void> updateBadgePresentation(
+    String token,
+    String eventId,
+    String action,
+  );
+  Future<void> equipBadgeFrame(String token, String? badgeId);
+}
+
+typedef BadgeAuthorize = Future<T> Function<T>(
+  Future<T> Function(String) request,
+);
+
+class BadgeController extends ChangeNotifier {
+  BadgeController({
+    required this.userId,
+    required BadgeApi api,
+    required BadgeAuthorize authorize,
+    FlutterSecureStorage storage = const FlutterSecureStorage(),
+  }) : _api = api,
+       _authorize = authorize,
+       _storage = storage;
+
+  final String userId;
+  final BadgeApi _api;
+  final BadgeAuthorize _authorize;
+  final FlutterSecureStorage _storage;
+  final _deferredHere = <String>{};
+  final _recover = <String>{};
+  final _completedHere = <String>{};
+  final _claiming = <String>{};
+  final _shownBackfills = <String>{};
+  Future<void> _storageWrites = Future<void>.value();
+  Future<void>? _startup;
+  Future<void>? _refreshing;
+  bool _firstOnlineRead = true;
+  bool _disposed = false;
+  int _confirmedXp = 0;
+  String? _equippedOverride;
+  bool _hasEquippedOverride = false;
+
+  BadgeSnapshot? snapshot;
+  bool isLoading = false;
+  bool isOffline = false;
+
+  String get _key => 'neuro_play_badges_v1_$userId';
+
+  int get badgeXp => math.max(_confirmedXp, snapshot?.badgeXp ?? 0);
+  String? get equippedFrameId =>
+      _hasEquippedOverride ? _equippedOverride : snapshot?.equippedFrameId;
+
+  BadgePendingAward? get nextAward {
+    if (isOffline || _firstOnlineRead) return null;
+    for (final award in snapshot?.pending ?? const <BadgePendingAward>[]) {
+      if (award.state == 'pending' &&
+          !_deferredHere.contains(award.eventId) &&
+          !_recover.contains(award.eventId) &&
+          !_completedHere.contains(award.eventId))
+        return award;
+    }
+    return null;
+  }
+
+  Future<void> _restore() async {
+    try {
+      final raw = await _storage.read(key: _key);
+      if (raw == null || _disposed) return;
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      if (data['snapshot'] case final Map<String, dynamic> cached) {
+        snapshot = BadgeSnapshot.fromJson(cached);
+      }
+      _recover.addAll(
+        (data['deferred'] as List? ?? const []).whereType<String>(),
+      );
+      isOffline = snapshot != null;
+      notifyListeners();
+    } catch (_) {
+      // A local read failure still allows the account to synchronize online.
+    }
+  }
+
+  Future<void> _persist() {
+    final encoded = jsonEncode({
+      'snapshot': snapshot?.toJson(),
+      'deferred': {..._recover, ..._deferredHere}.toList(),
+    });
+    return _storageWrites = _storageWrites.then((_) async {
+      try {
+        await _storage.write(key: _key, value: encoded);
+      } on Exception {
+        // Online requests and the server receipt remain available.
+      }
+    });
+  }
+
+  Future<void> refresh() {
+    if (_disposed) return Future<void>.value();
+    return _refreshing ??= _refresh().whenComplete(() => _refreshing = null);
+  }
+
+  Future<void> _refresh() async {
+    isLoading = true;
+    notifyListeners();
+    try {
+      await (_startup ??= _restore());
+      if (_disposed) return;
+      var next = await _authorize(_api.badgeSnapshot);
+      if (_disposed) return;
+      if (_firstOnlineRead) {
+        _recover.addAll(
+          next.pending
+              .where((entry) => entry.state == 'deferred')
+              .map((entry) => entry.eventId),
+        );
+        _firstOnlineRead = false;
+      }
+      final pendingIds = next.pending.map((entry) => entry.eventId).toSet();
+      _recover.removeWhere((id) => !pendingIds.contains(id));
+      _deferredHere.removeWhere((id) => !pendingIds.contains(id));
+      if (_recover.isNotEmpty) {
+        for (final id in _recover.toList()) {
+          try {
+            final xp = await _authorize((token) => _api.claimBadge(token, id));
+            if (_disposed) return;
+            _confirmedXp = math.max(_confirmedXp, xp);
+            _recover.remove(id);
+            _completedHere.add(id);
+          } on Exception {
+            // Retain the claim for the next successful synchronization.
+          }
+        }
+        next = await _authorize(_api.badgeSnapshot);
+      }
+      if (_disposed) return;
+      snapshot = next;
+      _hasEquippedOverride = false;
+      isOffline = false;
+      await _persist();
+    } catch (_) {
+      if (!_disposed) isOffline = true;
+    } finally {
+      if (!_disposed) {
+        isLoading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<bool> claim(String id) async {
+    if (_disposed || !_claiming.add(id)) return false;
+    try {
+      final xp = await _authorize((token) => _api.claimBadge(token, id));
+      if (_disposed) return false;
+      _confirmedXp = math.max(_confirmedXp, xp);
+      _completedHere.add(id);
+      _recover.remove(id);
+      _deferredHere.remove(id);
+      await refresh();
+      return true;
+    } on Exception {
+      return false;
+    } finally {
+      _claiming.remove(id);
+    }
+  }
+
+  Future<void> defer(String id) async {
+    if (_disposed || !_deferredHere.add(id)) return;
+    await _persist();
+    if (_disposed) return;
+    try {
+      await _authorize(
+        (token) => _api.updateBadgePresentation(token, id, 'deferClaim'),
+      );
+    } on Exception {
+      // The request can be claimed after the next launch with the same server ID.
+    }
+  }
+
+  BadgeBackfillNotice? takeBackfillNotice() {
+    final notice = snapshot?.backfillNotice;
+    if (isOffline || notice == null || !_shownBackfills.add(notice.eventId))
+      return null;
+    return notice;
+  }
+
+  Future<void> acknowledgeBackfill(String id) async {
+    try {
+      await _authorize(
+        (token) => _api.updateBadgePresentation(token, id, 'ackBackfill'),
+      );
+    } on Exception {
+      // Keep the pending notification on the server for the next launch.
+    }
+  }
+
+  Future<bool> equipFrame(String? id) async {
+    try {
+      await _authorize((token) => _api.equipBadgeFrame(token, id));
+      if (_disposed) return false;
+      _equippedOverride = id;
+      _hasEquippedOverride = true;
+      notifyListeners();
+      await refresh();
+      return true;
+    } on Exception {
+      return false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}

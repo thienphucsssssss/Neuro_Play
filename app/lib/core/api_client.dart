@@ -1,6 +1,8 @@
 import 'package:dio/dio.dart';
 
 import '../auth/auth_models.dart';
+import '../badges/badge_controller.dart';
+import '../badges/badge_models.dart';
 import '../chat/chat_api.dart';
 import '../chat/chat_socket.dart';
 import '../games/rubik/cube.dart';
@@ -26,6 +28,7 @@ class ApiClient
         SudokuCoachApi,
         RewardsApi,
         DailyProgressApi,
+        BadgeApi,
         CompetitionApi,
         FilteredScoreHistoryApi,
         ProfileApi,
@@ -99,6 +102,41 @@ class ApiClient
   @override
   Future<DailyProgress> dailyProgress(String token) =>
       _authorizedJson('/api/practice/progress', token, DailyProgress.fromJson);
+
+  @override
+  Future<BadgeSnapshot> badgeSnapshot(String token) =>
+      _authorizedJson('/api/badges/me', token, BadgeSnapshot.fromJson);
+
+  @override
+  Future<int> claimBadge(String token, String eventId) => _authorizedJson(
+    '/api/badges/me/claims',
+    token,
+    (json) => json['badgeXp'] as int,
+    body: {'eventId': eventId},
+  );
+
+  @override
+  Future<void> updateBadgePresentation(
+    String token,
+    String eventId,
+    String action,
+  ) => _request(() async {
+    await _http.post<void>(
+      '/api/badges/me/presentations',
+      data: {'eventId': eventId, 'action': action},
+      options: Options(headers: {'Authorization': 'Bearer $token'}),
+    );
+  });
+
+  @override
+  Future<void> equipBadgeFrame(String token, String? badgeId) =>
+      _request(() async {
+        await _http.patch<void>(
+          '/api/badges/me/frame',
+          data: {'badgeId': badgeId},
+          options: Options(headers: {'Authorization': 'Bearer $token'}),
+        );
+      });
 
   @override
   Future<RewardStatus> rewards(String token) =>

@@ -10,16 +10,20 @@ class HomeProgress extends StatelessWidget {
     required this.today,
     required this.practice,
     required this.missionXp,
+    this.badgeXp = 0,
     this.weekPlayedDates = const {},
     this.rewards,
+    this.onCheckIn,
     super.key,
   });
 
   final DateTime today;
   final PracticeProgress? practice;
   final int? missionXp;
+  final int badgeXp;
   final Set<DateTime> weekPlayedDates;
   final RewardsController? rewards;
+  final VoidCallback? onCheckIn;
 
   @override
   Widget build(BuildContext context) {
@@ -29,7 +33,12 @@ class HomeProgress extends StatelessWidget {
     final claimed = status?.claimedToday ?? false;
     final pending = status != null && !claimed;
     final streak = status?.streak;
-    final experience = progress?.experience(missionXp: missionXp ?? 0);
+    final base =
+        progress ?? (badgeXp > 0 ? const PracticeProgress.empty() : null);
+    final experience = base?.experience(
+      missionXp: missionXp ?? 0,
+      badgeXp: badgeXp,
+    );
     final level = experience?.level;
     final levelXp = experience?.levelXp;
     return DecoratedBox(
@@ -80,7 +89,9 @@ class HomeProgress extends StatelessWidget {
                   Tooltip(
                     message: 'Lịch điểm danh',
                     child: TextButton.icon(
-                      onPressed: () => showRewardsSheet(context, controller),
+                      onPressed:
+                          onCheckIn ??
+                          () => showRewardsSheet(context, controller),
                       iconAlignment: IconAlignment.start,
                       icon: Icon(
                         claimed

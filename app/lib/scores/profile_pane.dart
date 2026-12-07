@@ -6,6 +6,10 @@ import 'package:provider/provider.dart';
 
 import '../auth/auth_controller.dart';
 import '../auth/auth_models.dart';
+import '../badges/badge_controller.dart';
+import '../badges/badge_models.dart';
+import '../badges/badge_navigation.dart';
+import '../badges/badge_profile_section.dart';
 import '../core/daily_progress.dart';
 import '../core/daily_progress_widgets.dart';
 import '../core/neuro_theme.dart';
@@ -30,6 +34,8 @@ class ProfilePane extends StatefulWidget {
     this.practice,
     this.progress,
     this.rewards,
+    this.badges,
+    this.onBadgeTarget,
     this.reloadPractice,
     this.onPlay,
     super.key,
@@ -39,6 +45,8 @@ class ProfilePane extends StatefulWidget {
   final PracticeProgress? practice;
   final DailyProgressController? progress;
   final RewardsController? rewards;
+  final BadgeController? badges;
+  final Future<void> Function(String)? onBadgeTarget;
   final Future<void> Function()? reloadPractice;
   final Future<void> Function(ScoreGame)? onPlay;
 
@@ -251,6 +259,7 @@ class _ProfilePaneState extends State<ProfilePane> {
       if (widget.reloadPractice case final reload?) reload(),
       if (widget.progress case final progress?) progress.refresh(),
       if (widget.rewards case final rewards?) rewards.refresh(),
+      if (widget.badges case final badges?) badges.refresh(),
     ]);
   }
 
@@ -262,6 +271,7 @@ class _ProfilePaneState extends State<ProfilePane> {
           shareEnabled: _details?.shareEnabled,
           saveSharing: (enabled) =>
               _saveDetails(ProfileChanges(shareEnabled: enabled)),
+          badges: widget.badges,
         ),
       ),
     );
@@ -302,7 +312,12 @@ class _ProfilePaneState extends State<ProfilePane> {
         useSafeArea: true,
         isScrollControlled: true,
         showDragHandle: true,
-        builder: (_) => FriendsSheet(api: api, onChanged: () {}),
+        builder: (_) => FriendsSheet(
+          api: api,
+          onChanged: () {
+            if (widget.badges case final badges?) unawaited(badges.refresh());
+          },
+        ),
       ),
     );
   }
@@ -335,8 +350,11 @@ class _ProfilePaneState extends State<ProfilePane> {
           user: user,
           details: details,
           portrait: _portrait,
-          level: widget.practice
-              ?.experience(missionXp: widget.progress?.progress?.missionXp ?? 0)
+          level: (widget.practice ?? const PracticeProgress.empty())
+              .experience(
+                missionXp: widget.progress?.progress?.missionXp ?? 0,
+                badgeXp: widget.badges?.badgeXp ?? 0,
+              )
               .level,
           streak: widget.rewards?.status?.streak,
           totalScore: totalScore,
@@ -351,6 +369,25 @@ class _ProfilePaneState extends State<ProfilePane> {
     await widget.onPlay?.call(game);
     if (mounted) await _refresh();
   }
+
+  Future<void> _badgeTarget(String? target) async {
+    if (!mounted || target == null) return;
+    if (widget.api case final FriendsApi api when target == 'friends') {
+      _friends(api);
+    } else if (target == 'weeklyGoal' && _details != null) {
+      _goal(_details!);
+    } else {
+      await widget.onBadgeTarget?.call(target);
+    }
+  }
+
+  Future<void> _showBadgeCollection(BadgeController badges) async =>
+      _badgeTarget(await openBadgeCollection(context, badges));
+
+  Future<void> _showBadgeDetail(
+    BadgeController badges,
+    BadgeDefinition badge,
+  ) async => _badgeTarget(await openBadgeDetail(context, badges, badge));
 
   void _openHistory() {
     Navigator.of(context).push<void>(
@@ -396,10 +433,17 @@ class _ProfilePaneState extends State<ProfilePane> {
     if (user == null) return const SizedBox.shrink();
     final type = Theme.of(context).textTheme;
     return ListenableBuilder(
-      listenable: Listenable.merge([_pager, widget.progress, widget.rewards]),
+      listenable: Listenable.merge([
+        _pager,
+        widget.progress,
+        widget.rewards,
+        widget.badges,
+      ]),
       builder: (context, _) {
         final stats = _stats;
         final details = _details;
+        final badges = widget.badges;
+        final selectedFrame = badges?.equippedFrameId;
         final total =
             stats == null || stats.any((game) => game.totalScore == null)
             ? null
@@ -419,6 +463,11 @@ class _ProfilePaneState extends State<ProfilePane> {
               joinedAt: details?.joinedAt,
               practice: widget.practice,
               missionXp: widget.progress?.progress?.missionXp,
+              badgeXp: badges?.badgeXp ?? 0,
+              frameId: selectedFrame,
+              frameBadge: selectedFrame == null
+                  ? null
+                  : badges?.snapshot?.definitionFor(selectedFrame),
               streak: widget.rewards?.status?.streak,
               totalScore: total,
               openSettings: () => _settings(user),
@@ -455,7 +504,35 @@ class _ProfilePaneState extends State<ProfilePane> {
                 hasData: stats != null,
                 onRetry: _refresh,
               ),
-            if (widget.progress case final progress?)
+            if (badges != null) ...[
+              BadgeProfileSection(
+                snapshot: badges.snapshot,
+                isLoading: badges.isLoading,
+                isOffline: badges.isOffline,
+                onRefresh: () => unawaited(badges.refresh()),
+                onSeeAll: () => unawaited(_showBadgeCollection(badges)),
+                onBadgeTap: (badge) =>
+                    unawaited(_showBadgeDetail(badges, badge)),
+              ),
+              if (widget.progress?.progress case final legacy?)
+                if (legacy.badges.any((badge) => badge.earnedOn != null))
+                  ExpansionTile(
+                    title: const Text('Thành tích trước đây'),
+                    children: [
+                      for (final badge in legacy.badges.where(
+                        (badge) => badge.earnedOn != null,
+                      ))
+                        ListTile(
+                          leading: const Icon(Icons.workspace_premium_outlined),
+                          title: Text(switch (badge.code) {
+                            'first-day' => 'Khởi đầu',
+                            'streak-3' => '3 ngày liên tiếp',
+                            _ => '7 ngày liên tiếp',
+                          }),
+                        ),
+                    ],
+                  ),
+            ] else if (widget.progress case final progress?)
               DailyProgressSection(
                 controller: progress,
                 title: 'Huy hiệu',
@@ -549,10 +626,12 @@ class _ProfileSettings extends StatefulWidget {
     required this.user,
     required this.shareEnabled,
     required this.saveSharing,
+    this.badges,
   });
   final AuthUser user;
   final bool? shareEnabled;
   final Future<void> Function(bool) saveSharing;
+  final BadgeController? badges;
 
   @override
   State<_ProfileSettings> createState() => _ProfileSettingsState();
@@ -596,6 +675,13 @@ class _ProfileSettingsState extends State<_ProfileSettings> {
           title: const Text('Email'),
           subtitle: SelectableText(widget.user.email),
         ),
+        if (widget.badges case final badges?)
+          ListTile(
+            leading: const Icon(Icons.workspace_premium_outlined),
+            title: const Text('Khung avatar'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => chooseBadgeFrame(context, badges),
+          ),
         if (_shareEnabled case final enabled?) ...[
           const Divider(),
           Text('Quyền riêng tư', style: Theme.of(context).textTheme.titleLarge),

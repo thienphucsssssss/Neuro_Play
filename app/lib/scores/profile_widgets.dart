@@ -2,6 +2,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../auth/auth_models.dart';
+import '../badges/badge_models.dart';
 import '../core/neuro_theme.dart';
 import '../core/practice_progress.dart';
 import '../core/rewards_panel.dart';
@@ -24,6 +25,9 @@ class ProfileSummary extends StatelessWidget {
     required this.totalScore,
     required this.openSettings,
     this.joinedAt,
+    this.badgeXp = 0,
+    this.frameId,
+    this.frameBadge,
     this.onEdit,
     this.onFriends,
     this.onShare,
@@ -39,6 +43,9 @@ class ProfileSummary extends StatelessWidget {
   final int? totalScore;
   final VoidCallback openSettings;
   final DateTime? joinedAt;
+  final int badgeXp;
+  final String? frameId;
+  final BadgeDefinition? frameBadge;
   final VoidCallback? onEdit;
   final VoidCallback? onFriends;
   final VoidCallback? onShare;
@@ -46,7 +53,12 @@ class ProfileSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final type = Theme.of(context).textTheme;
-    final experience = practice?.experience(missionXp: missionXp ?? 0);
+    final base =
+        practice ?? (badgeXp > 0 ? const PracticeProgress.empty() : null);
+    final experience = base?.experience(
+      missionXp: missionXp ?? 0,
+      badgeXp: badgeXp,
+    );
     final levelXp = experience?.levelXp;
     final goal = PracticeProgress.xpPerLevel;
     return DecoratedBox(
@@ -74,6 +86,8 @@ class ProfileSummary extends StatelessWidget {
                     ProfileAvatar(
                       user: user,
                       portrait: portrait,
+                      frameId: frameId,
+                      frameBadge: frameBadge,
                       onEdit: onEdit,
                     ),
                     Expanded(

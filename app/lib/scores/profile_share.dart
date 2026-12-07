@@ -10,6 +10,24 @@ import 'profile_api.dart';
 import 'profile_avatar.dart';
 import 'score_widgets.dart';
 
+Future<void> shareCapturedCard(GlobalKey preview) async {
+  await WidgetsBinding.instance.endOfFrame;
+  final boundary = preview.currentContext?.findRenderObject();
+  if (boundary is! RenderRepaintBoundary)
+    throw StateError('Preview unavailable');
+  final picture = await boundary.toImage(pixelRatio: 2);
+  try {
+    final png = await picture.toByteData(format: ui.ImageByteFormat.png);
+    if (png == null) throw StateError('No preview image');
+    await const MethodChannel('neuro_play/profile_share').invokeMethod<void>(
+      'shareImage',
+      png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes),
+    );
+  } finally {
+    picture.dispose();
+  }
+}
+
 class ProfileShareSheet extends StatefulWidget {
   const ProfileShareSheet({
     required this.user,
@@ -33,7 +51,6 @@ class ProfileShareSheet extends StatefulWidget {
 }
 
 class _ProfileShareSheetState extends State<ProfileShareSheet> {
-  static const _channel = MethodChannel('neuro_play/profile_share');
   final _preview = GlobalKey();
   final _selected = <int>{};
   bool _sharing = false;
@@ -45,21 +62,7 @@ class _ProfileShareSheetState extends State<ProfileShareSheet> {
       _failed = false;
     });
     try {
-      await WidgetsBinding.instance.endOfFrame;
-      if (!mounted) return;
-      final boundary =
-          _preview.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-      final picture = await boundary.toImage(pixelRatio: 2);
-      try {
-        final png = await picture.toByteData(format: ui.ImageByteFormat.png);
-        if (png == null) throw StateError('No preview image');
-        await _channel.invokeMethod<void>(
-          'shareImage',
-          png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes),
-        );
-      } finally {
-        picture.dispose();
-      }
+      await shareCapturedCard(_preview);
       if (mounted) Navigator.of(context).pop();
     } catch (_) {
       if (mounted) setState(() => _failed = true);
