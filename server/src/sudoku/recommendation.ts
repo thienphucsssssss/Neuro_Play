@@ -16,7 +16,7 @@ interface Recommendation {
 }
 
 const levels = ['easy', 'medium', 'hard'] as const;
-const targetSeconds = { easy: 360, medium: 600, hard: 900 } as const;
+export const targetSeconds = { easy: 360, medium: 600, hard: 900 } as const;
 const sampleSize = 5;
 
 // Recent games are ordered newest first. A manual level change starts a new sample.
