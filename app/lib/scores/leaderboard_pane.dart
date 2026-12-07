@@ -264,7 +264,13 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
         if (widget.active && _filter.period == ScorePeriod.week)
           Align(
             alignment: Alignment.centerRight,
-            child: _WeekCountdown(asOf: _pager.latest?.asOf),
+            child: _WeekCountdown(
+              asOf: _pager.latest?.asOf,
+              onWeekEnded: () {
+                if (_scroll.hasClients) _scroll.jumpTo(0);
+                unawaited(_pager.refresh(clear: true));
+              },
+            ),
           ),
       ],
     );
@@ -539,8 +545,9 @@ class _FilterChip extends StatelessWidget {
 }
 
 class _WeekCountdown extends StatefulWidget {
-  const _WeekCountdown({required this.asOf});
+  const _WeekCountdown({required this.asOf, required this.onWeekEnded});
   final int? asOf;
+  final VoidCallback onWeekEnded;
 
   @override
   State<_WeekCountdown> createState() => _WeekCountdownState();
@@ -548,14 +555,23 @@ class _WeekCountdown extends StatefulWidget {
 
 class _WeekCountdownState extends State<_WeekCountdown> {
   late final Timer _timer;
+  int? _refreshedWeekEnd;
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(
-      const Duration(seconds: 15),
-      (_) => setState(() {}),
-    );
+    _timer = Timer.periodic(const Duration(seconds: 15), (_) {
+      final now = DateTime.now().toUtc();
+      final deadline = _deadline(now);
+      final end = deadline.millisecondsSinceEpoch;
+      if (widget.asOf != null &&
+          !now.isBefore(deadline) &&
+          _refreshedWeekEnd != end) {
+        _refreshedWeekEnd = end;
+        widget.onWeekEnded();
+      }
+      setState(() {});
+    });
   }
 
   @override
@@ -564,22 +580,25 @@ class _WeekCountdownState extends State<_WeekCountdown> {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
+  DateTime _deadline(DateTime now) {
     const vietnam = Duration(hours: 7);
-    final now = DateTime.now().toUtc();
     final snapshot = widget.asOf;
     final vietnamDate =
         (snapshot == null
                 ? now
                 : DateTime.fromMillisecondsSinceEpoch(snapshot, isUtc: true))
             .add(vietnam);
-    final deadline = DateTime.utc(
+    return DateTime.utc(
       vietnamDate.year,
       vietnamDate.month,
       vietnamDate.day + 8 - vietnamDate.weekday,
     ).subtract(vietnam);
-    final remaining = deadline.difference(now);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now().toUtc();
+    final remaining = _deadline(now).difference(now);
     final hours = (remaining.inHours % 24).toString().padLeft(2, '0');
     final minutes = (remaining.inMinutes % 60).toString().padLeft(2, '0');
     return Text(
@@ -662,13 +681,21 @@ class _PodiumHeader extends SliverPersistentHeaderDelegate {
                                 ),
                                 for (final leader in leaders)
                                   Expanded(
-                                    child: Text(
-                                      '${leader.rank} · ${leader.displayName}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                      ),
+                                    child: Row(
+                                      spacing: 2,
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            '${leader.rank} · ${leader.displayName}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                        ),
+                                        _RankMovement(delta: leader.rankDelta),
+                                      ],
                                     ),
                                   ),
                               ],
@@ -773,20 +800,23 @@ class _PodiumPlace extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 3),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: constraints.maxWidth),
-                  child: Text(
-                    entry.displayName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w700,
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                spacing: 3,
+                children: [
+                  Flexible(
+                    child: Text(
+                      entry.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
-                ),
+                  _RankMovement(delta: entry.rankDelta),
+                ],
               ),
               FittedBox(
                 fit: BoxFit.scaleDown,
@@ -863,6 +893,7 @@ class _RankingRow extends StatelessWidget {
               ],
             ),
           ),
+          _RankMovement(delta: entry.rankDelta, reserveSpace: true),
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
@@ -943,6 +974,7 @@ class _MyRank extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (me != null) _RankMovement(delta: me.rankDelta),
                 if (me != null)
                   Flexible(
                     child: Text(
@@ -958,6 +990,46 @@ class _MyRank extends StatelessWidget {
             ),
             if (detail.isNotEmpty) Text(detail, style: type.bodySmall),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RankMovement extends StatelessWidget {
+  const _RankMovement({required this.delta, this.reserveSpace = false});
+
+  final int? delta;
+  final bool reserveSpace;
+
+  @override
+  Widget build(BuildContext context) {
+    final change = delta;
+    if (change == null || change == 0) {
+      return SizedBox(width: reserveSpace ? 27 : 0);
+    }
+    final up = change > 0;
+    final amount = scoreNumber(change.abs());
+    final description =
+        '${up ? 'Tăng' : 'Giảm'} $amount hạng so với tuần trước';
+    return Tooltip(
+      message: description,
+      excludeFromSemantics: true,
+      child: Container(
+        constraints: const BoxConstraints(minWidth: 27),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(5),
+          color: up ? NeuroTheme.successFill : NeuroTheme.errorFill,
+        ),
+        child: Text(
+          '${up ? '↑' : '↓'}$amount',
+          semanticsLabel: description,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: up ? NeuroTheme.success : NeuroTheme.error,
+            fontWeight: FontWeight.w700,
+          ),
         ),
       ),
     );
