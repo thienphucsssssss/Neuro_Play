@@ -14,6 +14,7 @@ import 'core/practice_progress.dart';
 import 'core/practice_widgets.dart';
 import 'core/rewards_api.dart';
 import 'core/rewards_panel.dart';
+import 'games/caro/duel/caro_duel_lobby.dart';
 import 'games/ranked/ranked_screen.dart';
 import 'games/rubik/cube_entry_screen.dart';
 import 'games/rubik/cube_ranked_api.dart';
@@ -212,11 +213,20 @@ class _GameHomeState extends State<GameHome> {
                 api: widget.competitionApi,
                 authorize: auth.requestWithSession,
                 onRankedReturn: _refreshDailyProgress,
+                caroDuel: game == ScoreGame.caro ? _buildCaroDuel : null,
               ),
       ),
     );
     _refreshDailyProgress();
   }
+
+  Widget _buildCaroDuel(BuildContext context) => CaroDuelLobby(
+    onOpenLeaderboard: () => Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => CaroEloLeaderboardScreen(api: widget.competitionApi),
+      ),
+    ),
+  );
 
   Future<void> _openDailyMissions(DailyProgressController controller) async {
     final action = await showDailyMissions(context, controller);

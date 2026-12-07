@@ -17,6 +17,7 @@ class GameModeScreen extends StatelessWidget {
     required this.api,
     required this.authorize,
     this.onRankedReturn,
+    this.caroDuel,
     super.key,
   });
 
@@ -24,12 +25,23 @@ class GameModeScreen extends StatelessWidget {
   final CompetitionApi api;
   final AuthorizeCompetition authorize;
   final VoidCallback? onRankedReturn;
+  final WidgetBuilder? caroDuel;
 
   @override
   Widget build(BuildContext context) => LocalGamePage(
     title: game.label,
     children: [
       Text('Chọn chế độ', style: Theme.of(context).textTheme.headlineMedium),
+      if (caroDuel case final builder?) ...[
+        FilledButton.icon(
+          onPressed: () =>
+              Navigator.of(context)
+                  .push<void>(MaterialPageRoute(builder: builder)),
+          icon: const Icon(Icons.people_outline),
+          label: const Text('Đối kháng 1–1'),
+        ),
+        const Text('Mời người chơi khác và tranh hạng ELO Caro.'),
+      ],
       FilledButton(
         onPressed: () async {
           await Navigator.of(context).pushReplacement(
@@ -40,7 +52,11 @@ class GameModeScreen extends StatelessWidget {
           );
           onRankedReturn?.call();
         },
-        child: const Text('Xếp hạng'),
+        child: Text(
+          game == ScoreGame.caro && caroDuel != null
+              ? 'Xếp hạng đấu máy'
+              : 'Xếp hạng',
+        ),
       ),
       Text(
         game == ScoreGame.puzzle

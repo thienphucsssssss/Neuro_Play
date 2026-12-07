@@ -2,6 +2,7 @@ import type { Server, Socket } from 'socket.io';
 import type { Pool } from 'mysql2/promise';
 import { findLiveUser, invalidSession } from '../auth/live-session.ts';
 import type { createTokens, SessionClaims } from '../auth/tokens.ts';
+import { caroCells } from '../ranked/rules.ts';
 import { isMatchId, isRecord } from './router.ts';
 import { MatchError, MatchStore } from './store.ts';
 import type { MatchMove, MatchSnapshot } from './store.ts';
@@ -91,7 +92,7 @@ export function attachMatches(io: Server, pool: Pool, tokens: ReturnType<typeof 
           let move: MatchMove | undefined;
           if (action === 'move') {
             const { moveNo, cellIndex, value } = input;
-            if (!integer(moveNo, 1, 0xffff_ffff) || !integer(cellIndex, 0, 80) || !integer(value, 0, 9)) {
+            if (!integer(moveNo, 1, 0xffff_ffff) || !integer(cellIndex, 0, caroCells - 1) || !integer(value, 0, 9)) {
               throw new MatchError(400, 'Nước đi không hợp lệ.');
             }
             move = { moveNo, cellIndex, value };

@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { transact } from '../config/transaction.ts';
+import { caroCells, caroWins } from '../ranked/rules.ts';
 import { generateSudoku, newSudokuSeed } from '../sudoku/generator.ts';
 import type { SudokuDifficulty } from '../sudoku/generator.ts';
 import { evaluateSudokuMove, sudokuScore } from '../sudoku/rules.ts';
+import { caroWinningLine } from './caro.ts';
 
 const inviteMs = 120_000;
 const readyMs = 60_000;
@@ -18,10 +20,19 @@ type Outcome = 'win' | 'loss' | 'draw' | 'cancelled';
 export type MatchCommand = 'accept' | 'decline' | 'cancel' | 'forfeit' |
   'join' | 'ready' | 'heartbeat' | 'finish' | 'move';
 type Action = MatchCommand | 'read';
+export type MatchGame = 'sudoku' | 'caro';
 export interface MatchMove { moveNo: number; cellIndex: number; value: number }
+
+interface CaroState extends RowDataPacket {
+  board: string;
+  moveNo: number;
+  lastCell: number | null;
+}
 
 interface Match extends RowDataPacket {
   id: string;
+  game: MatchGame;
+  caro: CaroState | null;
   difficulty: SudokuDifficulty;
   seed: string;
   puzzle: string;
@@ -51,6 +62,7 @@ interface Player extends RowDataPacket {
 interface Result extends RowDataPacket {
   userId: string;
   outcome: Outcome;
+  durationSec: number | null;
   eloBefore: number;
   eloAfter: number;
 }
@@ -74,6 +86,10 @@ export interface MatchSnapshot {
   me: ReturnType<typeof playerView>;
   opponent: ReturnType<typeof playerView>;
   result: { outcome: Outcome; eloBefore: number; eloAfter: number } | null;
+  game?: 'caro';
+  turn?: Player['role'] | null;
+  lastCell?: number | null;
+  winningLine?: number[];
 }
 
 type MatchEvent = 'match:invite' | 'match:start' | 'match:progress' | 'match:result';
@@ -105,24 +121,45 @@ function playerView(player: Player, solution: number[], puzzle: string) {
 
 function snapshot(match: Match, players: Player[], user: Player, results: Result[], now: number) {
   const hasStarted = match.deadlineAt !== null;
-  const solution = hasStarted ? generateSudoku(match.seed, match.difficulty).solution : [];
+  const solution = hasStarted && match.game === 'sudoku' ? generateSudoku(match.seed, match.difficulty).solution : [];
   const result = results.find((entry) => entry.userId === user.userId);
-  return {
+  const common = {
     id: match.id, difficulty: match.difficulty, status: match.status, reason: match.reason,
     revision: match.revision, serverNow: now, inviteUntil: match.inviteUntil, readyUntil: match.readyUntil,
-    startsAt: match.startsAt, deadlineAt: match.deadlineAt, puzzle: hasStarted ? match.puzzle : null,
-    board: hasStarted ? user.board : null, moveNo: user.moveNo, role: user.role,
-    wrongCells: solution.flatMap((value, index) =>
-      user.board[index] !== '0' && user.board[index] !== String(value) ? [index] : []),
+    startsAt: match.startsAt, deadlineAt: match.deadlineAt, role: user.role,
     me: playerView(user, solution, match.puzzle),
     opponent: playerView(players.find((player) => player !== user)!, solution, match.puzzle),
     result: result ? { outcome: result.outcome, eloBefore: result.eloBefore, eloAfter: result.eloAfter } : null,
+  };
+  if (match.caro !== null) {
+    return {
+      ...common,
+      game: 'caro',
+      puzzle: null,
+      board: hasStarted || match.status === 'countdown' ? match.caro.board : null,
+      moveNo: match.caro.moveNo,
+      lastCell: match.caro.lastCell,
+      wrongCells: [],
+      turn: match.status === 'playing' ? caroTurn(match.caro.moveNo) : null,
+      winningLine: match.reason === 'completed' && match.caro.lastCell !== null
+        ? caroWinningLine(match.caro.board, match.caro.lastCell) : [],
+    } satisfies MatchSnapshot;
+  }
+  return {
+    ...common,
+    puzzle: hasStarted ? match.puzzle : null,
+    board: hasStarted ? user.board : null,
+    moveNo: user.moveNo,
+    wrongCells: solution.flatMap((value, index) =>
+      user.board[index] !== '0' && user.board[index] !== String(value) ? [index] : []),
   } satisfies MatchSnapshot;
 }
 
+const caroTurn = (moveNo: number) => moveNo % 2 === 0 ? 'host' : 'guest';
+
 async function lockMatch(db: PoolConnection, id: string) {
   const [[match]] = await db.execute<Match[]>(
-    `SELECT id, difficulty, seed, puzzle, status, reason, revision,
+    `SELECT id, game, difficulty, seed, puzzle, status, reason, revision,
       invite_until + 0e0 AS inviteUntil, ready_until + 0e0 AS readyUntil,
       starts_at + 0e0 AS startsAt, deadline_at + 0e0 AS deadlineAt
      FROM matches WHERE id = ? FOR UPDATE`, [id]);
@@ -133,15 +170,36 @@ async function lockMatch(db: PoolConnection, id: string) {
       p.duration_sec AS durationSec, p.score
      FROM match_players p JOIN users u ON u.id = p.user_id WHERE p.match_id = ?
      ORDER BY p.role`, [id]);
+  match.caro = null;
+  if (match.game === 'caro') {
+    const [[state]] = await db.execute<CaroState[]>(
+      'SELECT board, move_no AS moveNo, last_cell AS lastCell FROM caro_match_state WHERE match_id = ? FOR UPDATE', [id]);
+    if (!state) throw new Error('Missing Caro match state');
+    match.caro = state;
+  }
   return { match, players };
 }
 
-async function lockRatings(db: PoolConnection, players: Player[]) {
+const playerIds = (players: Player[]) => players.map((player) => player.userId).sort(orderIds);
+
+async function lockAccounts(db: PoolConnection, players: Player[]) {
+  for (const id of playerIds(players)) {
+    await db.execute('SELECT id FROM users WHERE id = CAST(? AS UNSIGNED) FOR UPDATE', [id]);
+  }
+}
+
+async function lockRatings(db: PoolConnection, players: Player[], game: MatchGame, rated: boolean) {
   const ratings = new Map<string, number>();
-  for (const id of players.map((player) => player.userId).sort(orderIds)) {
-    const [[row]] = await db.execute<(RowDataPacket & { elo: number })[]>(
-      'SELECT elo FROM users WHERE id = CAST(? AS UNSIGNED) FOR UPDATE', [id]);
-    ratings.set(id, row.elo);
+  for (const id of playerIds(players)) {
+    if (game === 'caro' && rated) {
+      await db.execute(
+        `INSERT INTO caro_ratings (user_id) VALUES (CAST(? AS UNSIGNED))
+         ON DUPLICATE KEY UPDATE user_id = user_id`, [id]);
+    }
+    const [[row]] = await db.execute<(RowDataPacket & { elo: number })[]>(game === 'sudoku'
+      ? 'SELECT elo FROM users WHERE id = CAST(? AS UNSIGNED) FOR UPDATE'
+      : `SELECT elo FROM caro_ratings WHERE user_id = CAST(? AS UNSIGNED)${rated ? ' FOR UPDATE' : ''}`, [id]);
+    ratings.set(id, row?.elo ?? 1000);
   }
   return ratings;
 }
@@ -151,7 +209,7 @@ async function endMatch(db: PoolConnection, match: Match, players: Player[],
   const [host, guest] = players;
   const rated = winner !== null || reason === 'completed';
   if (match.status !== 'invited') {
-    const ratings = await lockRatings(db, players);
+    const ratings = await lockRatings(db, players, match.game, rated);
     const hostBefore = ratings.get(host.userId)!;
     const guestBefore = ratings.get(guest.userId)!;
     const score = winner === null ? 0.5 : Number(host.userId === winner);
@@ -162,11 +220,18 @@ async function endMatch(db: PoolConnection, match: Match, players: Player[],
       const after = before + (player === host ? change : -change);
       const outcome: Outcome = !rated ? 'cancelled' :
         winner === null ? 'draw' : winner === player.userId ? 'win' : 'loss';
-      if (rated) await db.execute('UPDATE users SET elo = ? WHERE id = CAST(? AS UNSIGNED)', [after, player.userId]);
+      if (rated) {
+        await db.execute(match.game === 'sudoku'
+          ? 'UPDATE users SET elo = ? WHERE id = CAST(? AS UNSIGNED)'
+          : 'UPDATE caro_ratings SET elo = ?, rated_matches = rated_matches + 1 WHERE user_id = CAST(? AS UNSIGNED)',
+        [after, player.userId]);
+      }
+      const duration = match.game === 'caro' && match.deadlineAt !== null
+        ? Math.floor((now - match.startsAt!) / 1000) : player.durationSec;
       await db.execute(
         `INSERT INTO match_results (match_id, user_id, outcome, duration_sec, mistakes, score, elo_before, elo_after)
          VALUES (?, CAST(? AS UNSIGNED), ?, ?, ?, ?, ?, ?)`,
-        [match.id, player.userId, outcome, player.durationSec, player.mistakes, player.score, before, after]);
+        [match.id, player.userId, outcome, duration, player.mistakes, player.score, before, after]);
     }
     await db.execute('DELETE FROM active_match_players WHERE match_id = ?', [match.id]);
   }
@@ -205,17 +270,17 @@ export class MatchStore {
     }
   }
 
-  async invite(userId: string, username: string, difficulty: SudokuDifficulty, requestId: string) {
+  async invite(userId: string, username: string, difficulty: SudokuDifficulty, requestId: string, game: MatchGame = 'sudoku') {
     const id = await this.transaction(async (db) => {
       await db.execute('SELECT id FROM users WHERE id = CAST(? AS UNSIGNED) FOR UPDATE', [userId]);
-      const [[request]] = await db.execute<(RowDataPacket & { id: string; username: string; difficulty: SudokuDifficulty })[]>(
-        `SELECT r.match_id AS id, u.username, m.difficulty FROM match_invite_requests r
+      const [[request]] = await db.execute<(RowDataPacket & { id: string; username: string; difficulty: SudokuDifficulty; game: MatchGame })[]>(
+        `SELECT r.match_id AS id, u.username, m.difficulty, m.game FROM match_invite_requests r
          JOIN matches m ON m.id = r.match_id
          JOIN match_players p ON p.match_id = m.id AND p.role = 'guest'
          JOIN users u ON u.id = p.user_id
          WHERE r.host_id = CAST(? AS UNSIGNED) AND r.request_id = ?`, [userId, requestId]);
       if (request) {
-        if (request.username !== username || request.difficulty !== difficulty) {
+        if (request.username !== username || request.difficulty !== difficulty || request.game !== game) {
           throw new MatchError(409, 'Mã lời mời đã được dùng cho một yêu cầu khác.');
         }
         return request.id;
@@ -225,25 +290,28 @@ export class MatchStore {
       if (!guest) throw new MatchError(404, 'Không tìm thấy tài khoản được mời.');
       if (userId === guest.id) throw new MatchError(400, 'Hãy mời một tài khoản khác.');
       const now = this.now();
-      const [pending] = await db.execute<(RowDataPacket & { id: string; guestId: string; difficulty: SudokuDifficulty })[]>(
-        `SELECT m.id, CAST(g.user_id AS CHAR) AS guestId, m.difficulty
+      const [pending] = await db.execute<(RowDataPacket & { id: string; guestId: string; difficulty: SudokuDifficulty; game: MatchGame })[]>(
+        `SELECT m.id, CAST(g.user_id AS CHAR) AS guestId, m.difficulty, m.game
          FROM match_players p JOIN matches m ON m.id = p.match_id
          JOIN match_players g ON g.match_id = m.id AND g.role = 'guest'
          WHERE p.user_id = CAST(? AS UNSIGNED) AND p.role = 'host' AND m.status = 'invited' AND m.invite_until > ?`,
         [userId, now]);
-      let id = pending.find((item) => item.guestId === guest.id && item.difficulty === difficulty)?.id;
+      let id = pending.find((item) => item.guestId === guest.id && item.difficulty === difficulty && item.game === game)?.id;
       if (!id) {
         if (pending.length >= 5) throw new MatchError(409, 'Bạn đã có 5 lời mời đang chờ.');
         id = randomUUID();
-        const seed = newSudokuSeed();
-        const puzzle = generateSudoku(seed, difficulty).puzzle.join('');
+        const seed = game === 'sudoku' ? newSudokuSeed() : '';
+        const puzzle = game === 'sudoku' ? generateSudoku(seed, difficulty).puzzle.join('') : '0'.repeat(81);
         await db.execute(
-          `INSERT INTO matches (id, difficulty, seed, puzzle, status, created_at, invite_until)
-           VALUES (?, ?, ?, ?, 'invited', ?, ?)`, [id, difficulty, seed, puzzle, now, now + inviteMs]);
+          `INSERT INTO matches (id, game, difficulty, seed, puzzle, status, created_at, invite_until)
+           VALUES (?, ?, ?, ?, ?, 'invited', ?, ?)`, [id, game, difficulty, seed, puzzle, now, now + inviteMs]);
         await db.execute(
           `INSERT INTO match_players (match_id, user_id, role, board)
            VALUES (?, CAST(? AS UNSIGNED), 'host', ?), (?, CAST(? AS UNSIGNED), 'guest', ?)`,
           [id, userId, puzzle, id, guest.id, puzzle]);
+        if (game === 'caro') {
+          await db.execute('INSERT INTO caro_match_state (match_id, board) VALUES (?, ?)', [id, '0'.repeat(caroCells)]);
+        }
       }
       await db.execute(
         'INSERT INTO match_invite_requests (host_id, request_id, match_id) VALUES (CAST(? AS UNSIGNED), ?, ?)',
@@ -253,15 +321,15 @@ export class MatchStore {
     return this.run(id, userId, 'read', undefined, true);
   }
 
-  async list(userId: string) {
+  async list(userId: string, game: MatchGame = 'sudoku') {
     const now = this.now();
     const [rows] = await this.pool.execute<(RowDataPacket & { id: string })[]>(
       `SELECT m.id FROM match_players p JOIN matches m ON m.id = p.match_id
-       WHERE p.user_id = CAST(? AS UNSIGNED) AND (
+       WHERE p.user_id = CAST(? AS UNSIGNED) AND m.game = ? AND (
           (m.status = 'invited' AND m.invite_until > ?) OR m.status IN ('waiting', 'countdown', 'playing')
           OR m.ended_at > ?)
        ORDER BY FIELD(m.status, 'playing', 'countdown', 'waiting', 'invited', 'ended'), m.created_at DESC LIMIT 40`,
-      [userId, now, now - 86_400_000]);
+      [userId, game, now, now - 86_400_000]);
     // Read snapshots sequentially on the same request to avoid exhausting the pool.
     const matches: MatchSnapshot[] = [];
     for (const { id } of rows) matches.push(await this.get(userId, id));
@@ -321,8 +389,14 @@ export class MatchStore {
       let results: Result[] = [];
       if (match.status === 'ended' && (user || changed)) {
         [results] = await db.execute<Result[]>(
-          `SELECT CAST(user_id AS CHAR) AS userId, outcome, elo_before AS eloBefore, elo_after AS eloAfter
+          `SELECT CAST(user_id AS CHAR) AS userId, outcome, duration_sec AS durationSec,
+                  elo_before AS eloBefore, elo_after AS eloAfter
            FROM match_results WHERE match_id = ?`, [id]);
+        if (match.caro !== null) {
+          for (const player of players) {
+            player.durationSec = results.find((entry) => entry.userId === player.userId)?.durationSec ?? null;
+          }
+        }
       }
       if (changed || (announce && match.status === 'invited')) {
         for (const player of players) updates.push({
@@ -399,7 +473,13 @@ export class MatchStore {
 
   private async apply(db: PoolConnection, match: Match, players: Player[], now: number,
     user: Player, action: MatchCommand, move?: MatchMove): Promise<boolean> {
-    if (action === 'move' && move && move.moveNo <= user.moveNo) {
+    if (action === 'finish' && match.caro !== null) {
+      throw new MatchError(409, 'Trận Cờ Caro kết thúc theo kết quả trên bàn cờ.');
+    }
+    if (action === 'move' && move && !validMove(match.game, move)) {
+      throw new MatchError(400, 'Nước đi không hợp lệ.');
+    }
+    if (action === 'move' && move && move.moveNo <= (match.caro?.moveNo ?? user.moveNo)) {
       const [[receipt]] = await db.execute<(RowDataPacket & { cellIndex: number; value: number })[]>(
         `SELECT cell_index AS cellIndex, digit AS value FROM match_moves
          WHERE match_id = ? AND user_id = CAST(? AS UNSIGNED) AND move_no = ?`, [match.id, user.userId, move.moveNo]);
@@ -419,7 +499,7 @@ export class MatchStore {
         action === 'forfeit' && match.reason === 'forfeit') return false;
 
     if (action === 'accept' && user.role === 'guest' && match.status === 'invited') {
-      await lockRatings(db, players);
+      await lockAccounts(db, players);
       const [occupied] = await db.execute<RowDataPacket[]>(
         'SELECT user_id FROM active_match_players WHERE user_id IN (CAST(? AS UNSIGNED), CAST(? AS UNSIGNED)) FOR UPDATE',
         players.map((player) => player.userId));
@@ -452,7 +532,11 @@ export class MatchStore {
         await endMatch(db, match, players, now, 'forfeit', players.find((player) => player !== user)!.userId);
         return true;
       }
-      if (action === 'move' && move) return this.move(db, match, players, user, move, now);
+      if (action === 'move' && move) {
+        return match.caro === null
+          ? this.move(db, match, players, user, move, now)
+          : this.moveCaro(db, match, match.caro, players, user, move, now);
+      }
     }
     throw new MatchError(409, 'Không thể thực hiện thao tác ở trạng thái trận hiện tại.');
   }
@@ -483,4 +567,35 @@ export class MatchStore {
     }
     return true;
   }
+
+  private async moveCaro(db: PoolConnection, match: Match, state: CaroState, players: Player[],
+    user: Player, move: MatchMove, now: number) {
+    const { moveNo, cellIndex, value } = move;
+    if (moveNo !== state.moveNo + 1) throw new MatchError(409, 'Số thứ tự nước đi không hợp lệ.');
+    if (user.role !== caroTurn(state.moveNo)) throw new MatchError(409, 'Chưa đến lượt của bạn.');
+    const mark = user.role === 'host' ? 1 : 2;
+    if (value !== mark) throw new MatchError(400, 'Quân cờ không hợp lệ.');
+    if (state.board[cellIndex] !== '0') throw new MatchError(409, 'Ô này đã có quân cờ.');
+
+    state.board = state.board.slice(0, cellIndex) + mark + state.board.slice(cellIndex + 1);
+    state.moveNo = moveNo;
+    state.lastCell = cellIndex;
+    await db.execute('UPDATE caro_match_state SET board = ?, move_no = ?, last_cell = ? WHERE match_id = ?',
+      [state.board, moveNo, cellIndex, match.id]);
+    await db.execute('INSERT INTO match_moves (match_id, user_id, move_no, cell_index, digit) VALUES (?, CAST(? AS UNSIGNED), ?, ?, ?)',
+      [match.id, user.userId, moveNo, cellIndex, mark]);
+    await this.touch(db, match, user, now);
+    const won = caroWins(Array.from(state.board, Number), cellIndex, mark);
+    if (won || moveNo === caroCells) {
+      await endMatch(db, match, players, now, 'completed', won ? user.userId : null);
+    }
+    return true;
+  }
+}
+
+function validMove(game: MatchGame, { moveNo, cellIndex, value }: MatchMove) {
+  const caro = game === 'caro';
+  return Number.isInteger(moveNo) && moveNo > 0 && moveNo <= (caro ? caroCells : 0xffff_ffff) &&
+    Number.isInteger(cellIndex) && cellIndex >= 0 && cellIndex < (caro ? caroCells : 81) &&
+    Number.isInteger(value) && (caro ? value === 1 || value === 2 : value >= 0 && value <= 9);
 }

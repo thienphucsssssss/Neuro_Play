@@ -8,6 +8,7 @@ import '../games/rubik/cube_ranked_api.dart';
 import '../games/rubik/cube_solve_api.dart';
 import '../matches/match_api.dart';
 import '../matches/match_socket.dart';
+import '../scores/caro_leaderboard_api.dart';
 import '../scores/competition_api.dart';
 import '../scores/friends_api.dart';
 import '../sudoku/sudoku_api.dart';
@@ -25,6 +26,7 @@ class ApiClient
         RewardsApi,
         DailyProgressApi,
         CompetitionApi,
+        CaroLeaderboardApi,
         FriendsApi,
         CaroReplayApi,
         CubeSolveApi,
@@ -464,6 +466,26 @@ class ApiClient
         EloLeaderboardPage.fromJson,
         query: {'page': page},
       );
+
+  @override
+  Future<LeaderboardPage> caroEloLeaderboard(
+    String token,
+    ScoreScope scope,
+    int page, {
+    int? asOf,
+    String? scopeVersion,
+  }) => _authorizedJson(
+    '/api/leaderboard/elo',
+    token,
+    decodeCaroEloLeaderboard,
+    query: {
+      'game': 'caro',
+      'scope': scope.name,
+      'page': page,
+      'asOf': ?asOf,
+      'scopeVersion': ?scopeVersion,
+    },
+  );
 
   @override
   Future<SudokuRecommendation> sudokuRecommendation(

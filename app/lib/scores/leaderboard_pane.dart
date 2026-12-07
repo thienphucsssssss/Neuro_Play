@@ -7,6 +7,7 @@ import '../auth/auth_controller.dart';
 import '../auth/auth_models.dart';
 import '../core/neuro_theme.dart';
 import '../games/game_widgets.dart';
+import 'caro_leaderboard_api.dart';
 import 'competition_api.dart';
 import 'friends_api.dart';
 import 'friends_sheet.dart';
@@ -15,10 +16,44 @@ import 'score_widgets.dart';
 
 const _podiumBlue = Color(0xFF20366F);
 
+enum _RankingMetric {
+  points('Điểm cao nhất', 'điểm'),
+  time('Thời gian giải', 'giây'),
+  elo('ELO đối kháng', 'ELO');
+
+  const _RankingMetric(this.label, this.unit);
+  final String label;
+  final String unit;
+
+  String format(LeaderboardEntry entry) =>
+      this == time ? _duration(entry) : '${scoreNumber(entry.score)} $unit';
+
+  String? semantics(LeaderboardEntry entry) =>
+      this == time ? 'Thời gian giải ${_duration(entry)}' : null;
+}
+
+class CaroEloLeaderboardScreen extends StatelessWidget {
+  const CaroEloLeaderboardScreen({required this.api, super.key});
+
+  final CompetitionApi api;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('ELO Cờ Caro')),
+    body: SafeArea(child: LeaderboardPane._caroElo(api: api)),
+  );
+}
+
 class LeaderboardPane extends StatefulWidget {
-  const LeaderboardPane({required this.api, required this.active, super.key});
+  const LeaderboardPane({required this.api, required this.active, super.key})
+    : _onlyCaroElo = false;
+  const LeaderboardPane._caroElo({required this.api})
+    : active = true,
+      _onlyCaroElo = true;
+
   final CompetitionApi api;
   final bool active;
+  final bool _onlyCaroElo;
 
   @override
   State<LeaderboardPane> createState() => _LeaderboardPaneState();
@@ -26,8 +61,9 @@ class LeaderboardPane extends StatefulWidget {
 
 class _LeaderboardPaneState extends State<LeaderboardPane> {
   final _scroll = ScrollController();
-  ScoreFilter _filter = (
-    game: ScoreGame.sudoku,
+  bool _preferCaroElo = true;
+  late ScoreFilter _filter = (
+    game: widget._onlyCaroElo ? ScoreGame.caro : ScoreGame.sudoku,
     difficulty: ScoreDifficulty.easy,
     period: ScorePeriod.week,
     scope: ScoreScope.global,
@@ -40,27 +76,47 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
         id: (row) => row.userId,
       );
 
+  CaroLeaderboardApi? get _caroApi => switch (widget.api) {
+    final CaroLeaderboardApi api => api,
+    _ => null,
+  };
+
+  bool get _showsCaroElo =>
+      _filter.game == ScoreGame.caro && _preferCaroElo && _caroApi != null;
+
   Future<LeaderboardPage> _fetchPage(int page) async {
     final filter = _filter;
     final previous = page == 1 ? null : _pager.latest;
+    final caro = _showsCaroElo ? _caroApi : null;
+    bool stillOnPage() =>
+        mounted &&
+        filter == _filter &&
+        (caro != null) == _showsCaroElo &&
+        identical(_pager.latest, previous);
     try {
       return await context.read<AuthController>().requestWithSession(
-        (token) => widget.api.leaderboard(
-          token,
-          filter,
-          page,
-          previous?.asOf,
-          scopeVersion: previous?.scopeVersion,
-        ),
+        (token) => caro == null
+            ? widget.api.leaderboard(
+                token,
+                filter,
+                page,
+                previous?.asOf,
+                scopeVersion: previous?.scopeVersion,
+              )
+            : caro.caroEloLeaderboard(
+                token,
+                filter.scope,
+                page,
+                asOf: previous?.asOf,
+                scopeVersion: previous?.scopeVersion,
+              ),
       );
     } on AuthRequestException catch (error) {
-      if (mounted &&
-          page > 1 &&
+      if (page > 1 &&
           error.statusCode == 409 &&
-          filter.scope == ScoreScope.friends &&
-          filter == _filter &&
-          identical(_pager.latest, previous)) {
-        if (_scroll.hasClients) _scroll.jumpTo(0);
+          (caro != null || filter.scope == ScoreScope.friends) &&
+          stillOnPage()) {
+        _resetScroll();
         unawaited(_pager.refresh(clear: true));
       }
       rethrow;
@@ -109,8 +165,19 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
       scope: scope ?? _filter.scope,
     );
     if (next == _filter) return;
-    if (_scroll.hasClients) _scroll.jumpTo(0);
+    _resetScroll();
     setState(() => _filter = next);
+    unawaited(_pager.refresh(clear: true));
+  }
+
+  void _resetScroll() {
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  void _chooseCaroMode(bool elo) {
+    if (elo == _preferCaroElo) return;
+    _resetScroll();
+    setState(() => _preferCaroElo = elo);
     unawaited(_pager.refresh(clear: true));
   }
 
@@ -178,28 +245,43 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
   Widget _filters() {
     final game = _filter.game;
     final difficultyLabel = game.usesSize ? 'Kích thước' : 'Độ khó';
+    const segmentStyle = ButtonStyle(
+      minimumSize: WidgetStatePropertyAll(Size(48, 48)),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 6,
       children: [
-        Row(
-          spacing: 6,
-          children: [
-            for (final option in [
-              ScoreGame.sudoku,
-              ScoreGame.rubik,
-              ScoreGame.puzzle,
-              ScoreGame.caro,
-            ])
-              Expanded(
-                child: _GameTab(
-                  game: option,
-                  selected: option == game,
-                  onTap: () => _choose(game: option),
+        if (!widget._onlyCaroElo)
+          Row(
+            spacing: 6,
+            children: [
+              for (final option in [
+                ScoreGame.sudoku,
+                ScoreGame.rubik,
+                ScoreGame.puzzle,
+                ScoreGame.caro,
+              ])
+                Expanded(
+                  child: _GameTab(
+                    game: option,
+                    selected: option == game,
+                    onTap: () => _choose(game: option),
+                  ),
                 ),
-              ),
-          ],
-        ),
+            ],
+          ),
+        if (game == ScoreGame.caro && _caroApi != null && !widget._onlyCaroElo)
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: false, label: Text('Đấu máy')),
+              ButtonSegment(value: true, label: Text('Đối kháng · ELO')),
+            ],
+            selected: {_preferCaroElo},
+            showSelectedIcon: false,
+            style: segmentStyle,
+            onSelectionChanged: (values) => _chooseCaroMode(values.single),
+          ),
         if (_friendsApi case final api?)
           Row(
             spacing: 6,
@@ -215,9 +297,7 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
                   ],
                   selected: {_filter.scope},
                   showSelectedIcon: false,
-                  style: const ButtonStyle(
-                    minimumSize: WidgetStatePropertyAll(Size(48, 48)),
-                  ),
+                  style: segmentStyle,
                   onSelectionChanged: (values) => _choose(scope: values.single),
                 ),
               ),
@@ -228,40 +308,50 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
               ),
             ],
           ),
-        Row(
-          spacing: 8,
-          children: [
-            Flexible(
-              child: _FilterChip(
-                label: difficultyLabel,
-                value: game.difficultyLabel(_filter.difficulty),
-                onTap: game.difficulties.length == 1
-                    ? null
-                    : () => _openFilter(
-                        label: difficultyLabel,
-                        selected: _filter.difficulty,
-                        options: game.difficulties,
-                        title: game.difficultyLabel,
-                        choose: (value) => _choose(difficulty: value),
-                      ),
-              ),
-            ),
-            Flexible(
-              child: _FilterChip(
-                label: 'Thời gian',
-                value: _filter.period.label,
-                onTap: () => _openFilter(
-                  label: 'Thời gian',
-                  selected: _filter.period,
-                  options: ScorePeriod.values,
-                  title: (value) => value.label,
-                  choose: (value) => _choose(period: value),
+        if (_showsCaroElo)
+          Text(
+            widget._onlyCaroElo
+                ? 'Caro đối kháng · Xếp theo ELO hiện tại'
+                : 'Xếp theo ELO hiện tại từ các trận Caro 1–1.',
+            style: Theme.of(context).textTheme.bodySmall,
+          )
+        else
+          Row(
+            spacing: 8,
+            children: [
+              Flexible(
+                child: _FilterChip(
+                  label: difficultyLabel,
+                  value: game.difficultyLabel(_filter.difficulty),
+                  onTap: game.difficulties.length == 1
+                      ? null
+                      : () => _openFilter(
+                          label: difficultyLabel,
+                          selected: _filter.difficulty,
+                          options: game.difficulties,
+                          title: game.difficultyLabel,
+                          choose: (value) => _choose(difficulty: value),
+                        ),
                 ),
               ),
-            ),
-          ],
-        ),
-        if (widget.active && _filter.period == ScorePeriod.week)
+              Flexible(
+                child: _FilterChip(
+                  label: 'Kỳ xếp hạng',
+                  value: _filter.period.label,
+                  onTap: () => _openFilter(
+                    label: 'Kỳ xếp hạng',
+                    selected: _filter.period,
+                    options: ScorePeriod.values,
+                    title: (value) => value.label,
+                    choose: (value) => _choose(period: value),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        if (!_showsCaroElo &&
+            widget.active &&
+            _filter.period == ScorePeriod.week)
           Align(
             alignment: Alignment.centerRight,
             child: _WeekCountdown(
@@ -283,7 +373,11 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
       final rows = _pager.rows;
       final page = _pager.latest;
       final leaders = rows.take(3).toList();
-      final timed = _filter.game == ScoreGame.rubik;
+      final metric = _showsCaroElo
+          ? _RankingMetric.elo
+          : _filter.game == ScoreGame.rubik
+          ? _RankingMetric.time
+          : _RankingMetric.points;
       final friends = _filter.scope == ScoreScope.friends;
       return Center(
         child: ConstrainedBox(
@@ -334,7 +428,7 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
                           pinned: true,
                           delegate: _PodiumHeader(
                             leaders: leaders,
-                            timed: timed,
+                            metric: metric,
                             caption:
                                 '${_filter.game.label} · ${_filter.scope.label}',
                             onExpand: () {
@@ -369,7 +463,7 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
                                 ),
                                 Flexible(
                                   child: Text(
-                                    timed ? 'Thời gian giải' : 'Điểm cao nhất',
+                                    metric.label,
                                     style: Theme.of(context)
                                         .textTheme
                                         .bodySmall,
@@ -386,7 +480,7 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
                           itemCount: rows.length - leaders.length,
                           itemBuilder: (context, index) => _RankingRow(
                             entry: rows[index + leaders.length],
-                            timed: timed,
+                            metric: metric,
                           ),
                         ),
                       ),
@@ -398,7 +492,11 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
                                 !_pager.loading && page != null && rows.isEmpty
                                 ? _RankingNotice(
                                     icon: Icons.leaderboard_outlined,
-                                    title: friends
+                                    title: metric == _RankingMetric.elo
+                                        ? (friends
+                                              ? 'Chưa có hạng ELO Caro trong nhóm bạn bè.'
+                                              : 'Chưa có kết quả Caro đối kháng.')
+                                        : friends
                                         ? 'Chưa có điểm của bạn hoặc bạn bè trong bộ lọc này.'
                                         : 'Chưa có kết quả trong bộ lọc này.',
                                   )
@@ -412,7 +510,7 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
               if (page != null)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
-                  child: _MyRank(page: page, timed: timed),
+                  child: _MyRank(page: page, metric: metric),
                 ),
             ],
           ),
@@ -614,12 +712,12 @@ class _WeekCountdownState extends State<_WeekCountdown> {
 class _PodiumHeader extends SliverPersistentHeaderDelegate {
   const _PodiumHeader({
     required this.leaders,
-    required this.timed,
+    required this.metric,
     required this.caption,
     required this.onExpand,
   });
   final List<LeaderboardEntry> leaders;
-  final bool timed;
+  final _RankingMetric metric;
   final String caption;
   final VoidCallback onExpand;
 
@@ -632,7 +730,7 @@ class _PodiumHeader extends SliverPersistentHeaderDelegate {
   @override
   bool shouldRebuild(covariant _PodiumHeader oldDelegate) =>
       oldDelegate.leaders != leaders ||
-      oldDelegate.timed != timed ||
+      oldDelegate.metric != metric ||
       oldDelegate.caption != caption;
 
   @override
@@ -751,7 +849,7 @@ class _PodiumHeader extends SliverPersistentHeaderDelegate {
                               Expanded(
                                 child: _PodiumPlace(
                                   entry: leader,
-                                  timed: timed,
+                                  metric: metric,
                                 ),
                               )
                             else
@@ -768,9 +866,9 @@ class _PodiumHeader extends SliverPersistentHeaderDelegate {
 }
 
 class _PodiumPlace extends StatelessWidget {
-  const _PodiumPlace({required this.entry, required this.timed});
+  const _PodiumPlace({required this.entry, required this.metric});
   final LeaderboardEntry entry;
-  final bool timed;
+  final _RankingMetric metric;
 
   @override
   Widget build(BuildContext context) {
@@ -821,7 +919,8 @@ class _PodiumPlace extends StatelessWidget {
               FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Text(
-                  timed ? _duration(entry) : '${scoreNumber(entry.score)} điểm',
+                  metric.format(entry),
+                  semanticsLabel: metric.semantics(entry),
                   style: const TextStyle(fontSize: 12, color: Colors.white),
                 ),
               ),
@@ -855,9 +954,9 @@ String _duration(LeaderboardEntry entry) =>
     roundTime(Duration(seconds: entry.durationSec));
 
 class _RankingRow extends StatelessWidget {
-  const _RankingRow({required this.entry, required this.timed});
+  const _RankingRow({required this.entry, required this.metric});
   final LeaderboardEntry entry;
-  final bool timed;
+  final _RankingMetric metric;
 
   @override
   Widget build(BuildContext context) => Card(
@@ -893,29 +992,35 @@ class _RankingRow extends StatelessWidget {
               ],
             ),
           ),
-          _RankMovement(delta: entry.rankDelta, reserveSpace: true),
+          if (metric != _RankingMetric.elo)
+            _RankMovement(delta: entry.rankDelta, reserveSpace: true),
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              if (!timed)
+              if (metric != _RankingMetric.time)
                 Text(
-                  '${scoreNumber(entry.score)} điểm',
+                  metric.format(entry),
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                spacing: 3,
-                children: [
-                  const Icon(Icons.schedule, size: 14, color: NeuroTheme.muted),
-                  Text(
-                    _duration(entry),
-                    semanticsLabel: 'Thời gian giải ${_duration(entry)}',
-                    style: timed
-                        ? const TextStyle(fontWeight: FontWeight.w700)
-                        : Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
-              ),
+              if (metric != _RankingMetric.elo)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 3,
+                  children: [
+                    const Icon(
+                      Icons.schedule,
+                      size: 14,
+                      color: NeuroTheme.muted,
+                    ),
+                    Text(
+                      _duration(entry),
+                      semanticsLabel: 'Thời gian giải ${_duration(entry)}',
+                      style: metric == _RankingMetric.time
+                          ? const TextStyle(fontWeight: FontWeight.w700)
+                          : Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
             ],
           ),
         ],
@@ -925,9 +1030,9 @@ class _RankingRow extends StatelessWidget {
 }
 
 class _MyRank extends StatelessWidget {
-  const _MyRank({required this.page, required this.timed});
+  const _MyRank({required this.page, required this.metric});
   final LeaderboardPage page;
-  final bool timed;
+  final _RankingMetric metric;
 
   @override
   Widget build(BuildContext context) {
@@ -936,17 +1041,20 @@ class _MyRank extends StatelessWidget {
     final type = Theme.of(context).textTheme;
     final String detail;
     if (me == null) {
-      detail = 'Hoàn thành một ván xếp hạng để có tên trên bảng.';
+      detail = metric == _RankingMetric.elo
+          ? 'Chơi một trận đối kháng để có hạng ELO.'
+          : 'Hoàn thành một ván xếp hạng để có tên trên bảng.';
     } else if (me.rank == 1) {
       detail = me.tied ? 'Bạn đang đồng hạng nhất.' : 'Bạn đang dẫn đầu.';
     } else if (ahead == null) {
       detail = '';
-    } else if (timed || ahead.score == me.score) {
+    } else if (metric == _RankingMetric.time ||
+        (metric == _RankingMetric.points && ahead.score == me.score)) {
       final seconds = me.durationSec - ahead.durationSec + 1;
       detail = 'Nhanh hơn $seconds giây để vượt hạng #${ahead.rank}.';
     } else {
       final points = scoreNumber(ahead.score - me.score + 1);
-      detail = 'Còn $points điểm để vượt hạng #${ahead.rank}.';
+      detail = 'Còn $points ${metric.unit} để vượt hạng #${ahead.rank}.';
     }
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -978,7 +1086,8 @@ class _MyRank extends StatelessWidget {
                 if (me != null)
                   Flexible(
                     child: Text(
-                      timed ? _duration(me) : '${scoreNumber(me.score)} điểm',
+                      metric.format(me),
+                      semanticsLabel: metric.semantics(me),
                       textAlign: TextAlign.end,
                       style: type.titleSmall?.copyWith(
                         color: NeuroTheme.onPrimaryContainer,
