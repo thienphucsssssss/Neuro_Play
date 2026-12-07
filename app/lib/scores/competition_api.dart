@@ -229,6 +229,7 @@ final class LeaderboardEntry {
     required this.score,
     required this.durationSec,
     required this.mine,
+    this.tied = false,
   });
 
   factory LeaderboardEntry.fromJson(Map<String, dynamic> json) =>
@@ -240,6 +241,7 @@ final class LeaderboardEntry {
         score: _get<int>(json, 'score'),
         durationSec: _get<int>(json, 'durationSec'),
         mine: _get<bool>(json, 'mine'),
+        tied: json['tied'] == true,
       );
 
   final String userId;
@@ -249,6 +251,7 @@ final class LeaderboardEntry {
   final int score;
   final int durationSec;
   final bool mine;
+  final bool tied;
 }
 
 final class LeaderboardPage {
@@ -257,13 +260,16 @@ final class LeaderboardPage {
     required this.me,
     required this.nextPage,
     required this.asOf,
+    this.ahead,
   });
 
   factory LeaderboardPage.fromJson(Map<String, dynamic> json) {
     final raw = _get<Map<String, dynamic>?>(json, 'me');
+    final ahead = json['ahead'] as Map<String, dynamic>?;
     return LeaderboardPage(
       entries: _items(json, 'entries', LeaderboardEntry.fromJson),
       me: raw == null ? null : LeaderboardEntry.fromJson(raw),
+      ahead: ahead == null ? null : LeaderboardEntry.fromJson(ahead),
       nextPage: _get<int?>(json, 'nextPage'),
       asOf: _get<int>(json, 'asOf'),
     );
@@ -271,6 +277,7 @@ final class LeaderboardPage {
 
   final List<LeaderboardEntry> entries;
   final LeaderboardEntry? me;
+  final LeaderboardEntry? ahead;
   final int? nextPage;
   final int asOf;
 }
