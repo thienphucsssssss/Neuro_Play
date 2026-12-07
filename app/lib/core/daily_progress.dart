@@ -6,7 +6,14 @@ abstract interface class DailyProgressApi {
   Future<DailyProgress> dailyProgress(String token);
 }
 
-typedef DailyTask = ({String code, int completed, int target});
+typedef DailyTask = ({
+  String code,
+  int completed,
+  int target,
+  int rewardXp,
+  int rewardPoints,
+  bool rewarded,
+});
 typedef PracticeBadge = ({
   String code,
   int progress,
@@ -28,12 +35,26 @@ final class DailyProgress {
       syncedAt = DateTime.parse(data['syncedAt'] as String),
       streak = data['streak'] as int,
       longestStreak = data['longestStreak'] as int,
+      missionXp = data['missionXp'] as int? ?? 0,
+      weekPlayedDates = Set.unmodifiable(
+        (data['weekPlayedDates'] as List? ?? const []).cast<String>().map((
+          date,
+        ) {
+          final day = DateTime.parse(date);
+          return DateTime(day.year, day.month, day.day);
+        }),
+      ),
+      chestPoints = data['chestPoints'] as int? ?? 0,
+      chestAwarded = data['chestAwarded'] == true,
       tasks = List.unmodifiable(
         (data['tasks'] as List).cast<Map<String, dynamic>>().map(
           (task) => (
             code: task['code'] as String,
             completed: task['completed'] as int,
             target: task['target'] as int,
+            rewardXp: task['rewardXp'] as int? ?? 0,
+            rewardPoints: task['rewardPoints'] as int? ?? 0,
+            rewarded: task['rewarded'] == true,
           ),
         ),
       ),
@@ -53,6 +74,13 @@ final class DailyProgress {
   final int streak;
   final int longestStreak;
   final List<DailyTask> tasks;
+  final int missionXp;
+  final Set<DateTime> weekPlayedDates;
+  final int chestPoints;
+  final bool chestAwarded;
+
+  int get completedTaskCount =>
+      tasks.where((task) => task.completed >= task.target).length;
   final List<PracticeBadge> badges;
 
   DateTime get nextDay =>
@@ -70,6 +98,13 @@ final class DailyProgressController extends ChangeNotifier {
   bool _disposed = false;
   Timer? _rollover;
   int _request = 0;
+  String? _pendingChestDay;
+
+  bool takeChestCelebration(String date) {
+    if (_pendingChestDay != date) return false;
+    _pendingChestDay = null;
+    return true;
+  }
 
   Future<void> refresh() async {
     if (_disposed) return;
@@ -79,6 +114,12 @@ final class DailyProgressController extends ChangeNotifier {
     try {
       final data = await _load();
       if (_disposed || request != _request) return;
+      final previous = progress;
+      if (previous != null &&
+          data.chestAwarded &&
+          (previous.localDate != data.localDate || !previous.chestAwarded)) {
+        _pendingChestDay = data.localDate;
+      }
       progress = data;
       failed = false;
       _rollover?.cancel();

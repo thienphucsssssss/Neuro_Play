@@ -1,5 +1,7 @@
 import type { Pool, PoolConnection, RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { transact } from '../config/transaction.ts';
+import { awardDailyMission } from '../rewards/missions.ts';
+import { lockRewardAccount } from '../rewards/store.ts';
 import type { CaroComputer } from './computer.ts';
 import { RankedRequestError } from './errors.ts';
 import { calculateScore, caroCells, caroOutcome, generatePuzzle, isSolvedPuzzle, puzzleSize, slidePuzzle } from './rules.ts';
@@ -15,6 +17,7 @@ interface Progress extends RowDataPacket {
   computerCellIndex: number | null;
   elapsedSec: number;
   outcome: RankedOutcome | null;
+  finishedSeconds: number | string | null;
 }
 
 interface Score extends RowDataPacket {
@@ -74,7 +77,7 @@ async function loadProgress(db: Reader, userId: string, game: RankedGame, sessio
   const [[progress]] = await db.execute<Progress[]>(
     `SELECT s.game_id AS gameId, s.difficulty, s.status, p.board, p.move_no AS moveNo,
             p.last_cell_index AS lastCellIndex, p.computer_cell_index AS computerCellIndex,
-            p.elapsed_sec AS elapsedSec, p.outcome
+            p.elapsed_sec AS elapsedSec, p.outcome, UNIX_TIMESTAMP(p.resolved_at) AS finishedSeconds
      FROM game_sessions AS s JOIN ranked_game_progress AS p ON p.session_id = s.id
      WHERE s.id = CAST(? AS UNSIGNED) AND s.user_id = CAST(? AS UNSIGNED)
        AND s.game_id = (SELECT id FROM games WHERE code = ?)${lock ? ' FOR UPDATE' : ''}`,
@@ -190,9 +193,10 @@ export async function caroReplay(pool: Pool, userId: string, sessionId: string) 
 
 export function submitRanked(pool: Pool, userId: string, game: RankedGame, sessionId: string) {
   return transact(pool, async (connection) => {
+    await lockRewardAccount(connection, userId);
     const progress = await loadProgress(connection, userId, game, sessionId, true);
     const { outcome, elapsedSec, difficulty } = progress;
-    if (outcome === null || progress.status === 'abandoned') {
+    if (outcome === null || progress.finishedSeconds === null || progress.status === 'abandoned') {
       throw new RankedRequestError(409, 'Ván chưa đủ điều kiện lưu điểm.');
     }
     const count = moveCount(game, cells(progress), progress.moveNo);
@@ -218,6 +222,7 @@ export function submitRanked(pool: Pool, userId: string, game: RankedGame, sessi
         [sessionId],
       );
       if (updated.affectedRows !== 1) throw new Error('Failed to complete the ranked session.');
+      await awardDailyMission(connection, userId, 'ranked', progress.finishedSeconds);
     }
     return { sessionId, game, difficulty, outcome, durationSec, score, moveCount: count };
   });

@@ -111,14 +111,18 @@ test('practice progress is account scoped and reads only committed, completed ro
            VALUES (?, ?, ?, 'easy', 0, 0, 0)`, [row.insertId, playerUser.id, id]);
       }
     }
-    assert.deepEqual((await read(first)).tasks.map(task => task.completed), [0, 0]);
+    const uncommitted = await read(first);
+    assert.deepEqual(uncommitted.tasks.map(task => task.completed), [0, 0]);
+    assert.deepEqual(uncommitted.weekPlayedDates, []);
     await connection.commit();
     const [own, separate] = await Promise.all([read(first), read(second)]);
     assert.deepEqual(own.tasks.map(task => task.completed), [1, 0]);
     assert.equal(own.streak, 1);
+    assert.deepEqual(own.weekPlayedDates, [own.localDate]);
     assert.equal(own.badges[0].earnedOn, own.localDate);
     assert.deepEqual(separate.tasks.map(task => task.completed), [0, 0]);
     assert.equal(separate.streak, 0);
+    assert.deepEqual(separate.weekPlayedDates, []);
   } finally {
     await connection.rollback();
     connection.release();
@@ -890,6 +894,62 @@ async function fixtureProgress(sessionId, board, moves, seconds) {
     [JSON.stringify(board), moves, seconds, sessionId],
   );
 }
+
+test('daily mission awards share the hint balance, count once under concurrent submissions and use the finish day', async (context) => {
+  const { request } = await startApi(context);
+  const { user, call } = await rankedPlayer(context, request);
+  const { call: other } = await rankedPlayer(context, request);
+  const progress = async () => (await call('/api/practice/progress')).json();
+  const balance = async () => (await (await call('/api/rewards')).json()).balance;
+  const sudoku = (endpoint, body) => call('/api/games/sudoku/' + endpoint, body);
+  const board = await startPuzzle(sudoku, 'easy');
+  const sliding = await rankedNew(call, 'puzzle', { size: 3 });
+  await sudokuError(await sudoku('submit', { sessionId: board.sessionId, board: board.solution }), 422);
+  await sudokuError(await call('/api/games/puzzle/submit', { sessionId: sliding.sessionId }), 409);
+  assert.equal(await balance(), 0);
+  const before = await progress();
+  assert.deepEqual(before.tasks.map(({ code, rewardPoints, rewardXp, rewarded }) => [code, rewardPoints, rewardXp, rewarded]),
+    [['sudoku', 3, 10, false], ['ranked', 3, 10, false]]);
+  assert.deepEqual([before.missionXp, before.chestPoints, before.chestAwarded], [0, 4, false]);
+
+  const almost = [1, 2, 3, 4, 5, 6, 7, 0, 8];
+  await fixtureProgress(sliding.sessionId, almost, 0, 30);
+  assert.equal((await placeNext(call, 'puzzle', sliding.sessionId, 1, 8)).status, 200);
+  await pool.execute(
+    'UPDATE sudoku_progress SET board = ?, solved_at = CURRENT_TIMESTAMP(3) WHERE session_id = CAST(? AS UNSIGNED)',
+    [board.solution.join(''), board.sessionId],
+  );
+  const submitSudoku = () => sudoku('submit', { sessionId: board.sessionId, board: board.solution });
+  const submitPuzzle = () => call('/api/games/puzzle/submit', { sessionId: sliding.sessionId });
+  for (const reply of await Promise.all([submitSudoku(), submitPuzzle(), submitSudoku(), submitPuzzle()])) {
+    assert.equal(reply.status, 200, await reply.text());
+  }
+  const paid = await progress();
+  assert.deepEqual(paid.tasks.map(task => [task.completed, task.rewarded]), [[1, true], [1, true]]);
+  assert.deepEqual([paid.missionXp, paid.chestPoints, paid.chestAwarded, await balance()], [20, 4, true, 10]);
+  assert.equal((await (await other('/api/practice/progress')).json()).missionXp, 0);
+
+  const oldBoard = await startPuzzle(sudoku, 'easy');
+  const midnight = Date.parse(paid.localDate + 'T00:00:00+07:00');
+  await pool.execute(
+    'UPDATE sudoku_progress SET board = ?, solved_at = FROM_UNIXTIME(?) WHERE session_id = CAST(? AS UNSIGNED)',
+    [oldBoard.solution.join(''), (midnight - 1) / 1000, oldBoard.sessionId],
+  );
+  assert.equal((await sudoku('submit', { sessionId: oldBoard.sessionId, board: oldBoard.solution })).status, 200);
+  const history = await progress();
+  assert.deepEqual([history.missionXp, history.chestAwarded, await balance()], [30, true, 13]);
+  const [events] = await pool.execute(
+    'SELECT event_key,delta FROM reward_events WHERE user_id = CAST(? AS UNSIGNED) ORDER BY event_key',
+    [user.id],
+  );
+  const yesterday = new Date(midnight + 7 * 3_600_000 - 1).toISOString().slice(0, 10);
+  assert.deepEqual(events, [
+    { event_key: 'mission:' + yesterday + ':sudoku', delta: 3 },
+    { event_key: 'mission:' + paid.localDate + ':chest', delta: 4 },
+    { event_key: 'mission:' + paid.localDate + ':ranked', delta: 3 },
+    { event_key: 'mission:' + paid.localDate + ':sudoku', delta: 3 },
+  ]);
+});
 
 test('ranked sliding puzzle validates ownership and records one authoritative score per solved session', async (context) => {
   const { request } = await startApi(context);

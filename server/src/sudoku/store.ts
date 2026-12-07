@@ -4,6 +4,7 @@ import { generateSudoku } from './generator.ts';
 import type { SudokuDifficulty } from './generator.ts';
 import { evaluateSudokuMove, sudokuScore } from './rules.ts';
 import { hintCost, lockRewardAccount, rewardBalance } from '../rewards/store.ts';
+import { awardDailyMission } from '../rewards/missions.ts';
 import { validateCoachStep, type CoachStep } from './coach.ts';
 
 interface Session extends RowDataPacket {
@@ -22,6 +23,7 @@ interface Progress extends RowDataPacket {
   lastCorrect: number | null;
   lastElapsedSec: number;
   durationSec: number | string | null;
+  finishedSeconds: number | string | null;
 }
 
 interface Score extends RowDataPacket {
@@ -87,6 +89,7 @@ async function lockSudoku(connection: PoolConnection, userId: string, sessionId:
     `SELECT progress.board, progress.mistakes, CAST(progress.move_no AS CHAR) AS moveNo,
             progress.last_cell_index AS lastCellIndex, progress.last_digit AS lastValue,
             progress.last_correct AS lastCorrect, progress.last_elapsed_sec AS lastElapsedSec,
+            UNIX_TIMESTAMP(progress.solved_at) AS finishedSeconds,
             GREATEST(0, TIMESTAMPDIFF(SECOND, game_sessions.started_at, progress.solved_at)) AS durationSec
      FROM sudoku_progress AS progress JOIN game_sessions ON game_sessions.id = progress.session_id
      WHERE progress.session_id = CAST(? AS UNSIGNED)
@@ -178,11 +181,13 @@ export function applySudokuMove(pool: Pool, userId: string, move: SudokuMove) {
 
 export function submitSudoku(pool: Pool, userId: string, sessionId: string, board: number[]) {
   return transact(pool, async (connection) => {
+    await lockRewardAccount(connection, userId);
     const { session, seed, progress } = await lockSudoku(connection, userId, sessionId);
     const { difficulty } = session;
     const boardString = board.join('');
     const { solution } = generateSudoku(seed, difficulty);
-    if (progress.durationSec === null || boardString !== progress.board || boardString !== solution.join('')) {
+    if (progress.durationSec === null || progress.finishedSeconds === null ||
+        boardString !== progress.board || boardString !== solution.join('')) {
       throw new SudokuRequestError(422, 'Bàn Sudoku chưa được giải đúng.');
     }
 
@@ -210,6 +215,7 @@ export function submitSudoku(pool: Pool, userId: string, sessionId: string, boar
       [sessionId],
     );
     if (result.affectedRows !== 1) throw new Error('Failed to complete the Sudoku session.');
+    await awardDailyMission(connection, userId, 'sudoku', progress.finishedSeconds);
     return { sessionId, difficulty, score, durationSec, mistakes };
   });
 }
