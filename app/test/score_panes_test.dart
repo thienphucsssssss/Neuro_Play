@@ -48,19 +48,47 @@ void main() {
         _page(auth, LeaderboardPane(api: api, active: true)),
       );
       await tester.pumpAndSettle();
-      expect(find.textContaining('#22 · Mai · Bạn'), findsOneWidget);
-      await tester.ensureVisible(find.text('Tải thêm'));
+      expect(find.text('#22  Hạng của bạn'), findsOneWidget);
+      expect(find.text('Còn 51 điểm để vượt hạng #21.'), findsOneWidget);
+      expect(find.text('1 · Đồng hạng'), findsNWidgets(2));
+      expect(find.byType(DropdownButton<ScoreGame>), findsNothing);
+      final scroll = find.byType(CustomScrollView);
+      await tester.drag(scroll, const Offset(0, -110));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.drag(scroll, const Offset(0, -400));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Xem bục Top 3 đầy đủ'), findsOneWidget);
+      expect(find.text('#22  Hạng của bạn'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Tải thêm'),
+        250,
+        scrollable: find.byType(Scrollable),
+      );
       await tester.tap(find.text('Tải thêm'));
       await tester.pumpAndSettle();
       expect(api.calls.last, (ScoreGame.sudoku, 2, 123));
-      await tester.tap(find.byType(DropdownButton<ScoreGame>));
+      await tester.tap(find.byTooltip('Xem bục Top 3 đầy đủ'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Cờ Caro').last);
+      await tester.tap(find.text('Tuần'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tháng'));
+      await tester.pumpAndSettle();
+      expect(api.lastFilter?.period, ScorePeriod.month);
+      api.failLeaderboard = true;
+      await tester.drag(scroll, const Offset(0, 360));
+      await tester.pumpAndSettle();
+      expect(find.text('Mất kết nối'), findsOneWidget);
+      expect(find.text('Đang hiển thị bảng đã tải gần nhất.'), findsOneWidget);
+      api.failLeaderboard = false;
+      await tester.tap(find.text('Thử lại'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cờ Caro'));
       await tester.pumpAndSettle();
       expect(api.calls.last, (ScoreGame.caro, 1, null));
       expect(find.text('Bạn chưa có hạng trong bộ lọc này.'), findsOneWidget);
       final oldCount = api.calls.length;
-      await tester.drag(find.byType(ListView), const Offset(0, 360));
+      await tester.drag(scroll, const Offset(0, 360));
       await tester.pumpAndSettle();
       expect(api.calls.length, oldCount + 1);
       expect(tester.takeException(), isNull);
@@ -179,6 +207,8 @@ class _Store implements RefreshTokenStore {
 class _Competition implements CompetitionApi, CaroReplayApi {
   final calls = <(ScoreGame, int, int?)>[];
   ScoreGame? historyFilter;
+  ScoreFilter? lastFilter;
+  bool failLeaderboard = false;
   bool replayAvailable = false;
   final replayRequests = <String>[];
 
@@ -203,6 +233,8 @@ class _Competition implements CompetitionApi, CaroReplayApi {
     int? asOf,
   ) async {
     calls.add((filter.game, page, asOf));
+    lastFilter = filter;
+    if (failLeaderboard) throw const AuthRequestException('Mất kết nối');
     if (filter.game == ScoreGame.caro) {
       return const LeaderboardPage(
         entries: [],
@@ -222,19 +254,30 @@ class _Competition implements CompetitionApi, CaroReplayApi {
     );
     return LeaderboardPage(
       entries: page == 1
-          ? const [
-              LeaderboardEntry(
-                userId: '2',
-                displayName: 'An',
-                avatarUrl: null,
-                rank: 1,
-                score: 900,
-                durationSec: 15,
-                mine: false,
-              ),
+          ? [
+              for (var i = 1; i <= 18; i++)
+                LeaderboardEntry(
+                  userId: 'player-$i',
+                  displayName: 'Người chơi $i',
+                  avatarUrl: null,
+                  rank: i == 2 ? 1 : i,
+                  score: 900 - i,
+                  durationSec: 15 + i,
+                  mine: false,
+                  tied: i <= 2,
+                ),
             ]
           : const [me],
       me: me,
+      ahead: const LeaderboardEntry(
+        userId: 'other',
+        displayName: 'An',
+        avatarUrl: null,
+        rank: 21,
+        score: 750,
+        durationSec: 20,
+        mine: false,
+      ),
       nextPage: page == 1 ? 2 : null,
       asOf: 123,
     );

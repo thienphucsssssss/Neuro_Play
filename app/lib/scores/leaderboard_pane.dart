@@ -10,6 +10,8 @@ import 'competition_api.dart';
 import 'score_paging.dart';
 import 'score_widgets.dart';
 
+const _podiumBlue = Color(0xFF20366F);
+
 class LeaderboardPane extends StatefulWidget {
   const LeaderboardPane({required this.api, required this.active, super.key});
   final CompetitionApi api;
@@ -20,6 +22,7 @@ class LeaderboardPane extends StatefulWidget {
 }
 
 class _LeaderboardPaneState extends State<LeaderboardPane> {
+  final _scroll = ScrollController();
   ScoreFilter _filter = (
     game: ScoreGame.sudoku,
     difficulty: ScoreDifficulty.easy,
@@ -59,6 +62,7 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
 
   @override
   void dispose() {
+    _scroll.dispose();
     _pager.dispose();
     super.dispose();
   }
@@ -78,92 +82,825 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
       period: period ?? _filter.period,
     );
     if (next == _filter) return;
+    if (_scroll.hasClients) _scroll.jumpTo(0);
     setState(() => _filter = next);
     unawaited(_pager.refresh(clear: true));
+  }
+
+  Future<void> _openFilter<T>({
+    required String label,
+    required T selected,
+    required List<T> options,
+    required String Function(T) title,
+    required ValueChanged<T> choose,
+  }) async {
+    final option = await showModalBottomSheet<T>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(label, style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 8),
+              for (final choice in options)
+                ListTile(
+                  title: Text(title(choice)),
+                  selected: choice == selected,
+                  trailing: choice == selected ? const Icon(Icons.check) : null,
+                  onTap: () => Navigator.of(context).pop(choice),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (mounted && option != null) choose(option);
+  }
+
+  Widget _filters() {
+    final game = _filter.game;
+    final difficultyLabel = game.usesSize ? 'Kích thước' : 'Độ khó';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 6,
+      children: [
+        Row(
+          spacing: 6,
+          children: [
+            for (final option in [
+              ScoreGame.sudoku,
+              ScoreGame.rubik,
+              ScoreGame.puzzle,
+              ScoreGame.caro,
+            ])
+              Expanded(
+                child: _GameTab(
+                  game: option,
+                  selected: option == game,
+                  onTap: () => _choose(game: option),
+                ),
+              ),
+          ],
+        ),
+        Row(
+          spacing: 8,
+          children: [
+            Flexible(
+              child: _FilterChip(
+                label: difficultyLabel,
+                value: game.difficultyLabel(_filter.difficulty),
+                onTap: game.difficulties.length == 1
+                    ? null
+                    : () => _openFilter(
+                        label: difficultyLabel,
+                        selected: _filter.difficulty,
+                        options: game.difficulties,
+                        title: game.difficultyLabel,
+                        choose: (value) => _choose(difficulty: value),
+                      ),
+              ),
+            ),
+            Flexible(
+              child: _FilterChip(
+                label: 'Thời gian',
+                value: _filter.period.label,
+                onTap: () => _openFilter(
+                  label: 'Thời gian',
+                  selected: _filter.period,
+                  options: ScorePeriod.values,
+                  title: (value) => value.label,
+                  choose: (value) => _choose(period: value),
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (widget.active && _filter.period == ScorePeriod.week)
+          Align(
+            alignment: Alignment.centerRight,
+            child: _WeekCountdown(asOf: _pager.latest?.asOf),
+          ),
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _pager,
     builder: (context, _) {
-      final me = _pager.latest?.me;
-      return ScorePageScroll(
-        onRefresh: () => _pager.refresh(),
-        children: [
-          LayoutBuilder(
-            builder: (context, bounds) {
-              final filters = <Widget>[
-                ScoreFilterField(
-                  label: 'Trò chơi',
-                  value: _filter.game,
-                  options: ScoreGame.values,
-                  title: (value) => value.label,
-                  onChanged: (value) => _choose(game: value),
+      final rows = _pager.rows;
+      final page = _pager.latest;
+      final leaders = rows.take(3).toList();
+      final timed = _filter.game == ScoreGame.rubik;
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 600),
+          child: Column(
+            children: [
+              Expanded(
+                child: RefreshIndicator(
+                  onRefresh: _pager.refresh,
+                  child: CustomScrollView(
+                    controller: _scroll,
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    slivers: [
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+                        sliver: SliverToBoxAdapter(child: _filters()),
+                      ),
+                      if (_pager.error != null)
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                            child: _RankingNotice(
+                              icon: Icons.sync_problem_outlined,
+                              title: _pager.error!,
+                              detail: rows.isEmpty
+                                  ? null
+                                  : 'Đang hiển thị bảng đã tải gần nhất.',
+                              onRetry: _pager.retry,
+                            ),
+                          ),
+                        ),
+                      if (leaders.isNotEmpty)
+                        SliverPersistentHeader(
+                          pinned: true,
+                          delegate: _PodiumHeader(
+                            leaders: leaders,
+                            timed: timed,
+                            caption: '${_filter.game.label} · Toàn cầu',
+                            onExpand: () {
+                              if (MediaQuery.disableAnimationsOf(context)) {
+                                _scroll.jumpTo(0);
+                              } else {
+                                unawaited(
+                                  _scroll.animateTo(
+                                    0,
+                                    duration: NeuroTheme.result,
+                                    curve: Curves.easeOut,
+                                  ),
+                                );
+                              }
+                            },
+                          ),
+                        ),
+                      if (rows.length > leaders.length)
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+                          sliver: SliverToBoxAdapter(
+                            child: Row(
+                              spacing: 8,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Bảng điểm',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleMedium,
+                                  ),
+                                ),
+                                Flexible(
+                                  child: Text(
+                                    timed ? 'Thời gian giải' : 'Điểm cao nhất',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall,
+                                    textAlign: TextAlign.end,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      SliverPadding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        sliver: SliverList.builder(
+                          itemCount: rows.length - leaders.length,
+                          itemBuilder: (context, index) => _RankingRow(
+                            entry: rows[index + leaders.length],
+                            timed: timed,
+                          ),
+                        ),
+                      ),
+                      if (_pager.error == null)
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                          sliver: SliverToBoxAdapter(
+                            child:
+                                !_pager.loading && page != null && rows.isEmpty
+                                ? const _RankingNotice(
+                                    icon: Icons.leaderboard_outlined,
+                                    title: 'Chưa có kết quả trong bộ lọc này.',
+                                  )
+                                : ScoreListStatus(pager: _pager, empty: ''),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
-                ScoreFilterField(
-                  label: _filter.game.usesSize ? 'Kích thước' : 'Độ khó',
-                  value: _filter.difficulty,
-                  options: _filter.game.difficulties,
-                  title: _filter.game.difficultyLabel,
-                  onChanged: (value) => _choose(difficulty: value),
-                ),
-                ScoreFilterField(
-                  label: 'Thời gian',
-                  value: _filter.period,
-                  options: ScorePeriod.values,
-                  title: (value) => value.label,
-                  onChanged: (value) => _choose(period: value),
-                ),
-              ];
-              return bounds.maxWidth >= 560
-                  ? Row(
-                      spacing: 12,
-                      children: [
-                        for (final filter in filters) Expanded(child: filter),
-                      ],
-                    )
-                  : Column(spacing: 8, children: filters);
-            },
-          ),
-          if (_pager.latest != null)
-            if (me == null)
-              const Text('Bạn chưa có hạng trong bộ lọc này.')
-            else ...[
-              Text(
-                'Hạng của bạn',
-                style: Theme.of(context).textTheme.titleMedium,
               ),
-              _RankingRow(entry: me),
+              if (page != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+                  child: _MyRank(page: page, timed: timed),
+                ),
             ],
-          if (_pager.rows.isNotEmpty)
-            Text('Bảng điểm', style: Theme.of(context).textTheme.titleMedium),
-          for (final entry in _pager.rows) _RankingRow(entry: entry),
-          ScoreListStatus(
-            pager: _pager,
-            empty: 'Chưa có điểm trong bộ lọc này.',
           ),
-        ],
+        ),
       );
     },
   );
 }
 
-class _RankingRow extends StatelessWidget {
-  const _RankingRow({required this.entry});
-  final LeaderboardEntry entry;
+class _GameTab extends StatelessWidget {
+  const _GameTab({
+    required this.game,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final ScoreGame game;
+  final bool selected;
+  final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => ListTile(
-    tileColor: entry.mine ? NeuroTheme.primaryContainer : NeuroTheme.card,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(NeuroTheme.cardRadius),
+  Widget build(BuildContext context) {
+    final (ink, fill) = switch (game) {
+      ScoreGame.sudoku => (NeuroTheme.sudoku, NeuroTheme.sudokuFill),
+      ScoreGame.rubik => (NeuroTheme.cube, NeuroTheme.cubeFill),
+      ScoreGame.puzzle => (NeuroTheme.sliding, NeuroTheme.slidingFill),
+      ScoreGame.caro => (NeuroTheme.caro, NeuroTheme.caroFill),
+    };
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(NeuroTheme.controlRadius),
+      side: BorderSide(color: selected ? ink : Colors.transparent, width: 2),
+    );
+    return Semantics(
+      selected: selected,
+      child: Material(
+        shape: shape,
+        clipBehavior: Clip.antiAlias,
+        color: fill,
+        child: InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 53),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 4),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Image.asset(
+                    'assets/home/${game.name}.png',
+                    height: 24,
+                    fit: BoxFit.contain,
+                    excludeFromSemantics: true,
+                  ),
+                  Text(
+                    game.label,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.labelMedium
+                        ?.copyWith(color: ink, fontWeight: FontWeight.w700),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FilterChip extends StatelessWidget {
+  const _FilterChip({required this.label, required this.value, this.onTap});
+
+  final String label;
+  final String value;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = Text(
+      value,
+      style: const TextStyle(fontWeight: FontWeight.w700),
+    );
+    final content = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(20),
+      borderSide: const BorderSide(color: NeuroTheme.rule),
+    );
+    return Semantics(
+      label: '$label, $value',
+      button: onTap != null,
+      onTap: onTap,
+      child: ExcludeSemantics(
+        child: Material(
+          color: NeuroTheme.card,
+          shape: content,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 36),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 4,
+                  children: [
+                    Flexible(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            label,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          title,
+                        ],
+                      ),
+                    ),
+                    if (onTap != null) const Icon(Icons.expand_more, size: 17),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WeekCountdown extends StatefulWidget {
+  const _WeekCountdown({required this.asOf});
+  final int? asOf;
+
+  @override
+  State<_WeekCountdown> createState() => _WeekCountdownState();
+}
+
+class _WeekCountdownState extends State<_WeekCountdown> {
+  late final Timer _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => setState(() {}),
+    );
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const vietnam = Duration(hours: 7);
+    final now = DateTime.now().toUtc();
+    final snapshot = widget.asOf;
+    final vietnamDate =
+        (snapshot == null
+                ? now
+                : DateTime.fromMillisecondsSinceEpoch(snapshot, isUtc: true))
+            .add(vietnam);
+    final deadline = DateTime.utc(
+      vietnamDate.year,
+      vietnamDate.month,
+      vietnamDate.day + 8 - vietnamDate.weekday,
+    ).subtract(vietnam);
+    final remaining = deadline.difference(now);
+    final hours = (remaining.inHours % 24).toString().padLeft(2, '0');
+    final minutes = (remaining.inMinutes % 60).toString().padLeft(2, '0');
+    return Text(
+      remaining <= Duration.zero
+          ? 'Tuần đã kết thúc'
+          : 'Tuần còn ${remaining.inDays} ngày $hours:$minutes',
+      style: Theme.of(context).textTheme.bodySmall,
+      textAlign: TextAlign.end,
+    );
+  }
+}
+
+class _PodiumHeader extends SliverPersistentHeaderDelegate {
+  const _PodiumHeader({
+    required this.leaders,
+    required this.timed,
+    required this.caption,
+    required this.onExpand,
+  });
+  final List<LeaderboardEntry> leaders;
+  final bool timed;
+  final String caption;
+  final VoidCallback onExpand;
+
+  @override
+  double get minExtent => 56;
+
+  @override
+  double get maxExtent => 177;
+
+  @override
+  bool shouldRebuild(covariant _PodiumHeader oldDelegate) =>
+      oldDelegate.leaders != leaders ||
+      oldDelegate.timed != timed ||
+      oldDelegate.caption != caption;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    final compact = shrinkOffset > 35;
+    final byPlace = [
+      leaders.length >= 2 ? leaders[1] : null,
+      leaders[0],
+      leaders.length >= 3 ? leaders[2] : null,
+    ];
+    return ColoredBox(
+      color: NeuroTheme.surface,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
+        child: compact
+            ? Align(
+                alignment: Alignment.bottomCenter,
+                child: SizedBox(
+                  height: 50,
+                  child: Material(
+                    color: _podiumBlue,
+                    borderRadius: BorderRadius.circular(
+                      NeuroTheme.controlRadius,
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: onExpand,
+                      child: Tooltip(
+                        message: 'Xem bục Top 3 đầy đủ',
+                        child: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            child: Row(
+                              spacing: 7,
+                              children: [
+                                const Text(
+                                  'Top 3',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                for (final leader in leaders)
+                                  Expanded(
+                                    child: Text(
+                                      '${leader.rank} · ${leader.displayName}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            : Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(NeuroTheme.cardRadius),
+                  gradient: const RadialGradient(
+                    center: Alignment.bottomCenter,
+                    radius: 1.15,
+                    colors: [Color(0xFF3B60B8), _podiumBlue, Color(0xFF172857)],
+                  ),
+                ),
+                padding: const EdgeInsets.fromLTRB(8, 5, 8, 7),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      spacing: 8,
+                      children: [
+                        const Text(
+                          'Top 3',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            caption,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.end,
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Expanded(
+                      child: Row(
+                        spacing: 5,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          for (final leader in byPlace)
+                            if (leader != null)
+                              Expanded(
+                                child: _PodiumPlace(
+                                  entry: leader,
+                                  timed: timed,
+                                ),
+                              )
+                            else
+                              const Spacer(),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+      ),
+    );
+  }
+}
+
+class _PodiumPlace extends StatelessWidget {
+  const _PodiumPlace({required this.entry, required this.timed});
+  final LeaderboardEntry entry;
+  final bool timed;
+
+  @override
+  Widget build(BuildContext context) {
+    final (step, color) = switch (entry.rank) {
+      1 => (34.0, const Color(0xFFF7DA95)),
+      2 => (24.0, const Color(0xFFDCE7FA)),
+      _ => (18.0, const Color(0xFFE7BEA3)),
+    };
+    return LayoutBuilder(
+      builder: (context, constraints) => FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.bottomCenter,
+        child: SizedBox(
+          width: constraints.maxWidth,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.end,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: SizedBox.square(
+                  dimension: entry.rank == 1 ? 36 : 29,
+                  child: ScoreAvatar(
+                    name: entry.displayName,
+                    url: entry.avatarUrl,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 3),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: constraints.maxWidth),
+                  child: Text(
+                    entry.displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  timed ? _duration(entry) : '${scoreNumber(entry.score)} điểm',
+                  style: const TextStyle(fontSize: 12, color: Colors.white),
+                ),
+              ),
+              const SizedBox(height: 3),
+              Container(
+                height: step,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(7),
+                  ),
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    entry.tied ? '${entry.rank} · Đồng hạng' : '${entry.rank}',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+String _duration(LeaderboardEntry entry) =>
+    roundTime(Duration(seconds: entry.durationSec));
+
+class _RankingRow extends StatelessWidget {
+  const _RankingRow({required this.entry, required this.timed});
+  final LeaderboardEntry entry;
+  final bool timed;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    margin: const EdgeInsets.only(bottom: 4),
+    color: entry.mine ? NeuroTheme.primaryContainer : NeuroTheme.card,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      child: Row(
+        spacing: 7,
+        children: [
+          Text(
+            '#${entry.rank}',
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          SizedBox.square(
+            dimension: 30,
+            child: ScoreAvatar(name: entry.displayName, url: entry.avatarUrl),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  entry.mine ? '${entry.displayName} · Bạn' : entry.displayName,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (entry.tied)
+                  Text(
+                    'Đồng hạng',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+              ],
+            ),
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              if (!timed)
+                Text(
+                  '${scoreNumber(entry.score)} điểm',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 3,
+                children: [
+                  const Icon(Icons.schedule, size: 14, color: NeuroTheme.muted),
+                  Text(
+                    _duration(entry),
+                    semanticsLabel: 'Thời gian giải ${_duration(entry)}',
+                    style: timed
+                        ? const TextStyle(fontWeight: FontWeight.w700)
+                        : Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
     ),
-    leading: ScoreAvatar(name: entry.displayName, url: entry.avatarUrl),
-    title: Text(
-      '#${entry.rank} · ${entry.displayName}${entry.mine ? ' · Bạn' : ''}',
-    ),
-    subtitle: Text(
-      '${scoreNumber(entry.score)} điểm · ${roundTime(Duration(seconds: entry.durationSec))}',
+  );
+}
+
+class _MyRank extends StatelessWidget {
+  const _MyRank({required this.page, required this.timed});
+  final LeaderboardPage page;
+  final bool timed;
+
+  @override
+  Widget build(BuildContext context) {
+    final me = page.me;
+    final ahead = page.ahead;
+    final type = Theme.of(context).textTheme;
+    final String detail;
+    if (me == null) {
+      detail = 'Hoàn thành một ván xếp hạng để có tên trên bảng.';
+    } else if (me.rank == 1) {
+      detail = me.tied ? 'Bạn đang đồng hạng nhất.' : 'Bạn đang dẫn đầu.';
+    } else if (ahead == null) {
+      detail = '';
+    } else if (timed || ahead.score == me.score) {
+      final seconds = me.durationSec - ahead.durationSec + 1;
+      detail = 'Nhanh hơn $seconds giây để vượt hạng #${ahead.rank}.';
+    } else {
+      final points = scoreNumber(ahead.score - me.score + 1);
+      detail = 'Còn $points điểm để vượt hạng #${ahead.rank}.';
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: NeuroTheme.primaryContainer,
+        border: Border.all(color: NeuroTheme.rule),
+        borderRadius: BorderRadius.circular(NeuroTheme.cardRadius),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 3,
+          children: [
+            Row(
+              spacing: 8,
+              children: [
+                Expanded(
+                  child: Text(
+                    me == null
+                        ? 'Bạn chưa có hạng trong bộ lọc này.'
+                        : '#${me.rank}  Hạng của bạn',
+                    style: type.titleSmall?.copyWith(
+                      color: NeuroTheme.onPrimaryContainer,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                if (me != null)
+                  Flexible(
+                    child: Text(
+                      timed ? _duration(me) : '${scoreNumber(me.score)} điểm',
+                      textAlign: TextAlign.end,
+                      style: type.titleSmall?.copyWith(
+                        color: NeuroTheme.onPrimaryContainer,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            if (detail.isNotEmpty) Text(detail, style: type.bodySmall),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RankingNotice extends StatelessWidget {
+  const _RankingNotice({
+    required this.icon,
+    required this.title,
+    this.detail,
+    this.onRetry,
+  });
+  final IconData icon;
+  final String title;
+  final String? detail;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    margin: EdgeInsets.zero,
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        spacing: 10,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: NeuroTheme.muted),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Semantics(liveRegion: true, child: Text(title)),
+                if (detail case final message?) Text(message),
+                if (onRetry != null)
+                  TextButton(onPressed: onRetry, child: const Text('Thử lại')),
+              ],
+            ),
+          ),
+        ],
+      ),
     ),
   );
 }

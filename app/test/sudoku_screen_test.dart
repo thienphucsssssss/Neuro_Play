@@ -81,6 +81,8 @@ void main() {
   testWidgets('reduced motion still announces the check-in without sparks', (
     tester,
   ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 880));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     final rewards = RewardsController(_RewardsFixture(), authorizeSudoku);
     await rewards.refresh();
     await tester.pumpWidget(
@@ -88,14 +90,22 @@ void main() {
         home: MediaQuery(
           data: const MediaQueryData(
             disableAnimations: true,
-            size: Size(800, 600),
+            size: Size(320, 880),
           ),
           child: Scaffold(body: RewardsPanel(controller: rewards)),
         ),
       ),
     );
-    await tester.tap(find.text('Điểm danh +10'));
+    expect(find.text('Thưởng tiếp ở ngày 3'), findsNothing);
+    await tester.tap(find.byTooltip('Lịch điểm danh'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.text('Thưởng tiếp ở ngày 3'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('+10 điểm'));
     await tester.pump();
+    expect(find.text('Đã nhận'), findsOneWidget);
     expect(find.text('+10 điểm thưởng'), findsOneWidget);
     expect(find.byIcon(Icons.auto_awesome), findsNothing);
     await tester.pumpAndSettle();

@@ -1084,12 +1084,12 @@ test('complete Caro replays include the last O on a loss and end on X for a full
   }
 });
 
-async function seedSudokuScore(userId, difficulty, finishedAt, score, durationSec, mistakes = 0) {
+async function seedSudokuScore(userId, difficulty, finishedAt, score, durationSec, mistakes = 0, game = 'sudoku') {
   const [session] = await pool.execute(
     `INSERT INTO game_sessions (user_id, game_id, difficulty, started_at, finished_at, status)
      SELECT CAST(? AS UNSIGNED), id, ?, FROM_UNIXTIME(?) - INTERVAL 1 MINUTE, FROM_UNIXTIME(?), 'completed'
-     FROM games WHERE code = 'sudoku'`,
-    [userId, difficulty, finishedAt / 1000, finishedAt / 1000],
+     FROM games WHERE code = ?`,
+    [userId, difficulty, finishedAt / 1000, finishedAt / 1000, game],
   );
   await pool.execute(
     `INSERT INTO scores (session_id, user_id, game_id, difficulty, score, duration_sec, mistakes, created_at)
@@ -1142,6 +1142,9 @@ test('leaderboard ranks one best legacy Sudoku score per player and returns your
   assert.equal(first.nextPage, 2);
   assert.deepEqual(first.entries.slice(0, 2).map((row) => row.userId), playerIds.slice(0, 2));
   assert.equal(first.entries[0].durationSec, 30);
+  assert.deepEqual(first.entries.slice(0, 3).map((row) => row.rank), [1, 1, 3]);
+  assert.equal(first.entries[0].tied, true);
+  assert.equal(first.ahead.userId, playerIds.at(-1));
   assert.equal(first.me.userId, user.id);
   assert.equal(first.me.rank, 22);
   assert.equal(first.entries.some((row) => row.mine), false);
@@ -1149,6 +1152,7 @@ test('leaderboard ranks one best legacy Sudoku score per player and returns your
   const second = await (await call(path + '&page=2&asOf=' + first.asOf)).json();
   assert.deepEqual(second.entries.slice(0, 2).map((row) => row.rank), [21, 22]);
   assert.deepEqual(second.me, first.me);
+  assert.deepEqual(second.ahead, first.ahead);
   const own = await (await call('/api/scores/me')).json();
   assert.equal(own.entries[0].score, 15000);
   assert.equal(own.entries[0].outcome, 'solved');
@@ -1165,6 +1169,26 @@ test('leaderboard ranks one best legacy Sudoku score per player and returns your
   assert.equal(nextHistory.nextPage, null);
   assert.equal(new Set([...firstHistory.entries, ...nextHistory.entries].map((row) => row.sessionId)).size, 23);
   assert.ok(firstHistory.entries.at(-1).finishedAt > nextHistory.entries[0].finishedAt);
+});
+
+test('leaderboard ranks Rubik by quickest completed time even when a slower solve scored more', async (context) => {
+  const { request } = await startApi(context);
+  const fast = await rankedPlayer(context, request);
+  const same = await rankedPlayer(context, request);
+  const slow = await rankedPlayer(context, request);
+  const done = Date.now() - 1000;
+  await seedSudokuScore(fast.user.id, 'medium', done, 100, 17, 0, 'rubik');
+  await seedSudokuScore(fast.user.id, 'medium', done - 3000, 800, 19, 0, 'rubik');
+  await seedSudokuScore(same.user.id, 'medium', done, 150, 17, 0, 'rubik');
+  await seedSudokuScore(slow.user.id, 'medium', done, 900, 21, 0, 'rubik');
+  const response = await slow.call('/api/leaderboard?game=rubik&difficulty=medium&period=all');
+  assert.equal(response.status, 200);
+  const board = await response.json();
+  const relevant = board.entries.filter((row) => [fast.user.id, same.user.id, slow.user.id].includes(row.userId));
+  assert.deepEqual(relevant.map((row) => row.durationSec), [17, 17, 21]);
+  assert.equal(relevant[0].rank, relevant[1].rank);
+  assert.equal(relevant[0].tied, true);
+  assert.equal(board.ahead.durationSec, 17);
 });
 
 test('leaderboard filters by Vietnam week and month boundaries using final-move timestamp', async (context) => {

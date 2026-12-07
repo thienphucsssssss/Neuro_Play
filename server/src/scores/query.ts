@@ -8,7 +8,9 @@ interface Candidate extends RowDataPacket {
   userId: string;
   displayName: string;
   avatarUrl: string | null;
-  rank: number | string;
+  sharedRank: number | string;
+  position: number | string;
+  tied: number | string;
   score: number;
   durationSec: number;
 }
@@ -42,14 +44,18 @@ export async function leaderboard(
   const { game, difficulty, period, page, asOf } = filter;
   const from = periodStart(period, asOf);
   const offset = (page - 1) * scorePageSize;
-  const order = 'score DESC, duration_sec ASC, finished_at ASC, session_id ASC';
+  const timeOnly = game === 'rubik';
+  const metric = timeOnly ? 'duration_sec ASC' : 'score DESC, duration_sec ASC';
+  const tieGroup = timeOnly ? 'duration_sec' : 'score, duration_sec';
+  const order = `${metric}, finished_at ASC, session_id ASC`;
 
   const [data] = await pool.execute<Candidate[]>(
     `WITH best AS (
        SELECT p.user_id, p.score, p.duration_sec, g.finished_at, p.session_id,
               ROW_NUMBER() OVER (
                 PARTITION BY p.user_id
-                ORDER BY p.score DESC, p.duration_sec ASC, g.finished_at ASC, p.session_id ASC
+                ORDER BY ${timeOnly ? 'p.duration_sec ASC' : 'p.score DESC, p.duration_sec ASC'},
+                         g.finished_at ASC, p.session_id ASC
               ) AS best_per_user
        FROM scores AS p JOIN game_sessions AS g ON g.id = p.session_id
        LEFT JOIN ranked_game_progress AS r ON r.session_id = p.session_id
@@ -59,24 +65,33 @@ export async function leaderboard(
          AND (? <> 'caro' OR r.outcome = 'win')
          ${from === null ? '' : 'AND g.finished_at >= FROM_UNIXTIME(?)'}
      ), ranked AS (
-       SELECT user_id, score, duration_sec, ROW_NUMBER() OVER (ORDER BY ${order}) AS position
+       SELECT user_id, score, duration_sec,
+              RANK() OVER (ORDER BY ${metric}) AS shared_rank,
+              COUNT(*) OVER (PARTITION BY ${tieGroup}) AS tied,
+              ROW_NUMBER() OVER (ORDER BY ${order}) AS position
        FROM best WHERE best_per_user = 1
      )
      SELECT CAST(r.user_id AS CHAR) AS userId, u.display_name AS displayName,
-            u.avatar_url AS avatarUrl, r.position AS \`rank\`, r.score, r.duration_sec AS durationSec
+            u.avatar_url AS avatarUrl, r.shared_rank AS sharedRank, r.position, r.tied,
+            r.score, r.duration_sec AS durationSec
      FROM ranked AS r JOIN users AS u ON u.id = r.user_id
      WHERE (r.position > ? AND r.position <= ?) OR r.user_id = CAST(? AS UNSIGNED)
+       OR r.position = (SELECT own.shared_rank - 1 FROM ranked AS own WHERE own.user_id = CAST(? AS UNSIGNED))
      ORDER BY r.position`,
     [game, difficulty, asOf / 1000, asOf / 1000, game, ...(from === null ? [] : [from / 1000]),
-      offset, offset + scorePageSize + 1, userId],
+      offset, offset + scorePageSize + 1, userId, userId],
   );
-  const rows = data.map(({ userId: rowUserId, displayName, avatarUrl, rank, score, durationSec }) =>
-    ({ userId: rowUserId, displayName, avatarUrl, rank: Number(rank), score, durationSec, mine: rowUserId === userId }));
-  const entries = rows.filter((row) => row.rank > offset && row.rank <= offset + scorePageSize);
+  const rows = data.map(({ userId: rowUserId, displayName, avatarUrl, sharedRank, position, tied, score, durationSec }) => ({
+    position: Number(position),
+    entry: { userId: rowUserId, displayName, avatarUrl, rank: Number(sharedRank), score, durationSec,
+      mine: rowUserId === userId, tied: Number(tied) > 1 },
+  }));
+  const me = rows.find(({ entry }) => entry.mine)?.entry ?? null;
   return {
-    entries,
-    me: rows.find((row) => row.mine) ?? null,
-    nextPage: rows.some((row) => row.rank === offset + scorePageSize + 1) ? page + 1 : null,
+    entries: rows.filter(({ position }) => position > offset && position <= offset + scorePageSize).map(({ entry }) => entry),
+    me,
+    ahead: me === null ? null : rows.find(({ position }) => position === me.rank - 1)?.entry ?? null,
+    nextPage: rows.some(({ position }) => position === offset + scorePageSize + 1) ? page + 1 : null,
     asOf,
   };
 }

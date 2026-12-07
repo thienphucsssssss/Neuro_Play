@@ -356,7 +356,6 @@ class _GameHomeState extends State<GameHome> {
           children: [
             LayoutBuilder(
               builder: (context, constraints) {
-                final wide = constraints.maxWidth >= 720;
                 final gutter = constraints.maxWidth >= 600
                     ? 24.0
                     : NeuroTheme.gutter;
@@ -365,28 +364,11 @@ class _GameHomeState extends State<GameHome> {
                   padding: EdgeInsets.fromLTRB(gutter, 16, gutter, 32),
                   child: Center(
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 960),
+                      constraints: const BoxConstraints(maxWidth: 560),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          if (wide && daily != null)
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: [
-                                Expanded(flex: 7, child: daily),
-                                const SizedBox(width: 24),
-                                Expanded(flex: 4, child: practice),
-                              ],
-                            )
-                          else
-                            ?daily,
-                          if (_rewards case final rewards?) ...[
-                            if (daily != null) const SizedBox(height: 16),
-                            RewardsPanel(controller: rewards),
-                          ],
-                          if (daily != null || _rewards != null)
-                            const SizedBox(height: 24),
-                          _SkillLibrary(
+                          _GameLibrary(
                             onSudoku: auth.busy ? null : _play,
                             matches: _matches,
                             onCube: cubeApi == null
@@ -395,10 +377,16 @@ class _GameHomeState extends State<GameHome> {
                             onPuzzle: () => _openGame(ScoreGame.puzzle),
                             onCaro: () => _openGame(ScoreGame.caro),
                           ),
-                          if (!wide || daily == null) ...[
-                            const SizedBox(height: 16),
-                            practice,
+                          if (_rewards case final rewards?) ...[
+                            const SizedBox(height: 12),
+                            RewardsPanel(controller: rewards),
                           ],
+                          if (daily != null) ...[
+                            const SizedBox(height: 16),
+                            daily,
+                          ],
+                          const SizedBox(height: 16),
+                          practice,
                           if (auth.message case final message?) ...[
                             const SizedBox(height: 12),
                             Semantics(liveRegion: true, child: Text(message)),
@@ -669,8 +657,8 @@ class _DailyArt extends StatelessWidget {
   }
 }
 
-class _SkillLibrary extends StatelessWidget {
-  const _SkillLibrary({
+class _GameLibrary extends StatelessWidget {
+  const _GameLibrary({
     required this.onSudoku,
     required this.matches,
     required this.onCube,
@@ -686,163 +674,142 @@ class _SkillLibrary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget sudokuRow([String? notice]) => _GameRow(
+    Widget sudoku([String? notice]) => _GameTile(
+      asset: 'sudoku',
       title: 'Sudoku',
-      description: notice ?? 'Tìm số bằng cách loại trừ',
-      icon: Icons.grid_3x3,
-      color: NeuroTheme.sudoku,
+      skill: 'Suy luận logic',
+      notice: notice,
+      accent: NeuroTheme.sudoku,
       background: NeuroTheme.sudokuFill,
       onTap: onSudoku,
     );
-    final groups = [
-      _SkillGroup(
-        title: 'Suy luận logic',
-        games: [
-          if (matches case final controller?)
-            ListenableBuilder(
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 10,
+      children: [
+        Text('Chọn trò chơi', style: Theme.of(context).textTheme.headlineSmall),
+        _GameTileRow(
+          left: switch (matches) {
+            final controller? => ListenableBuilder(
               listenable: controller,
               builder: (_, _) =>
-                  sudokuRow(SudokuChallengeEntry.notice(controller)),
-            )
-          else
-            sudokuRow(),
-          _GameRow(
-            title: 'Khối lập phương 3D',
-            description: 'Quét màu và xem từng bước giải',
-            icon: Icons.view_in_ar_outlined,
-            color: NeuroTheme.cube,
+                  sudoku(SudokuChallengeEntry.notice(controller)),
+            ),
+            null => sudoku(),
+          },
+          right: _GameTile(
+            asset: 'rubik',
+            title: 'Rubik 3×3',
+            skill: 'Suy luận logic',
+            accent: NeuroTheme.cube,
             background: NeuroTheme.cubeFill,
             onTap: onCube,
           ),
-        ],
-      ),
-      _SkillGroup(
-        title: 'Không gian và lập kế hoạch',
-        games: [
-          _GameRow(
+        ),
+        _GameTileRow(
+          left: _GameTile(
+            asset: 'puzzle',
             title: 'Xếp hình',
-            description: 'Sắp thứ tự các bước trượt',
-            icon: Icons.dashboard_customize_outlined,
-            color: NeuroTheme.sliding,
+            skill: 'Tư duy không gian',
+            accent: NeuroTheme.sliding,
             background: NeuroTheme.slidingFill,
             onTap: onPuzzle,
           ),
-        ],
-      ),
-      _SkillGroup(
-        title: 'Chiến thuật và dự đoán',
-        games: [
-          _GameRow(
+          right: _GameTile(
+            asset: 'caro',
             title: 'Cờ Caro',
-            description: 'Đọc thế cờ và đoán nước đáp',
-            icon: Icons.close,
-            color: NeuroTheme.caro,
+            skill: 'Chiến thuật',
+            accent: NeuroTheme.caro,
             background: NeuroTheme.caroFill,
             onTap: onCaro,
           ),
-        ],
-      ),
-    ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'Chơi theo kỹ năng',
-          style: Theme.of(context).textTheme.headlineSmall,
-        ),
-        const SizedBox(height: 12),
-        LayoutBuilder(
-          builder: (context, constraints) => constraints.maxWidth >= 720
-              ? Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 24,
-                  children: [
-                    for (final group in groups) Expanded(child: group),
-                  ],
-                )
-              : Column(spacing: 12, children: groups),
         ),
       ],
     );
   }
 }
 
-class _SkillGroup extends StatelessWidget {
-  const _SkillGroup({required this.title, required this.games});
+class _GameTileRow extends StatelessWidget {
+  const _GameTileRow({required this.left, required this.right});
 
-  final String title;
-  final List<Widget> games;
+  final Widget left;
+  final Widget right;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      const Divider(height: 1, thickness: 1, color: NeuroTheme.outline),
-      const SizedBox(height: 8),
-      Text(title, style: Theme.of(context).textTheme.titleMedium),
-      ...games,
-    ],
+  Widget build(BuildContext context) => IntrinsicHeight(
+    child: Row(
+      spacing: 10,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: left),
+        Expanded(child: right),
+      ],
+    ),
   );
 }
 
-class _GameRow extends StatelessWidget {
-  const _GameRow({
+class _GameTile extends StatelessWidget {
+  const _GameTile({
+    required this.asset,
     required this.title,
-    required this.description,
-    required this.icon,
-    required this.color,
+    required this.skill,
+    required this.accent,
     required this.background,
-    this.onTap,
+    required this.onTap,
+    this.notice,
   });
 
+  final String asset;
   final String title;
-  final String description;
-  final IconData icon;
-  final Color color;
+  final String skill;
+  final String? notice;
+  final Color accent;
   final Color background;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final type = Theme.of(context).textTheme;
-    final row = Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        spacing: 12,
-        children: [
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: background,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Icon(icon, color: color),
-          ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: type.titleMedium),
-                Text(
-                  description,
-                  style: type.bodyMedium?.copyWith(color: NeuroTheme.muted),
-                ),
-              ],
-            ),
-          ),
-          if (onTap != null) const Icon(Icons.chevron_right, size: 20),
-        ],
+    return Material(
+      color: background,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(NeuroTheme.cardRadius),
+        side: BorderSide(color: accent.withValues(alpha: .24)),
       ),
-    );
-    return Column(
-      children: [
-        if (onTap case final action?)
-          InkWell(onTap: action, child: row)
-        else
-          row,
-        const Divider(height: 1, color: NeuroTheme.rule),
-      ],
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 0, 8, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Image.asset(
+                'assets/home/$asset.png',
+                height: 86,
+                fit: BoxFit.contain,
+                excludeFromSemantics: true,
+              ),
+              Row(
+                children: [
+                  Expanded(child: Text(title, style: type.titleMedium)),
+                  Icon(Icons.chevron_right, color: accent, size: 18),
+                ],
+              ),
+              Text(
+                skill,
+                style: type.bodySmall?.copyWith(color: NeuroTheme.muted),
+              ),
+              if (notice case final message?)
+                Text(
+                  message,
+                  style: type.labelMedium?.copyWith(color: NeuroTheme.primary),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
