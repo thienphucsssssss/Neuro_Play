@@ -9,6 +9,7 @@ interface Candidate extends RowDataPacket {
   displayName: string;
   avatarUrl: string | null;
   sharedRank: number | string;
+  previousRank: number | string | null;
   position: number | string;
   tied: number | string;
   score: number;
@@ -43,6 +44,9 @@ export async function leaderboard(
 ) {
   const { game, difficulty, period, page, asOf, friends } = filter;
   const from = periodStart(period, asOf);
+  // Only global membership can be reconstructed at the start of the week.
+  const previousCutoff = period === 'week' && friends === null ? from : null;
+  const earliest = previousCutoff === null ? from : previousCutoff - 7 * 86400000;
   const offset = (page - 1) * scorePageSize;
   const timeOnly = game === 'rubik';
   const metric = timeOnly ? 'duration_sec ASC' : 'score DESC, duration_sec ASC';
@@ -50,44 +54,56 @@ export async function leaderboard(
   const order = `${metric}, finished_at ASC, session_id ASC`;
 
   const [data] = await pool.execute<Candidate[]>(
-    `WITH best AS (
+    `WITH eligible AS (
        SELECT p.user_id, p.score, p.duration_sec, g.finished_at, p.session_id,
-              ROW_NUMBER() OVER (
-                PARTITION BY p.user_id
-                ORDER BY ${timeOnly ? 'p.duration_sec ASC' : 'p.score DESC, p.duration_sec ASC'},
-                         g.finished_at ASC, p.session_id ASC
-              ) AS best_per_user
+              ${previousCutoff === null ? '0' : 'g.finished_at < FROM_UNIXTIME(?)'} AS previous_week
        FROM scores AS p JOIN game_sessions AS g ON g.id = p.session_id
        LEFT JOIN ranked_game_progress AS r ON r.session_id = p.session_id
        WHERE p.game_id = (SELECT id FROM games WHERE code = ?) AND p.difficulty = ?
          AND g.status = 'completed' AND g.finished_at <= FROM_UNIXTIME(?)
          AND p.created_at <= FROM_UNIXTIME(?)
          AND (? <> 'caro' OR r.outcome = 'win')
-         ${from === null ? '' : 'AND g.finished_at >= FROM_UNIXTIME(?)'}
+         ${earliest === null ? '' : 'AND g.finished_at >= FROM_UNIXTIME(?)'}
+         ${previousCutoff === null ? '' : 'AND (g.finished_at >= FROM_UNIXTIME(?) OR p.created_at < FROM_UNIXTIME(?))'}
          ${friends === null ? '' : "AND p.user_id IN (SELECT cohort.id FROM JSON_TABLE(?, '$[*]' COLUMNS (id BIGINT UNSIGNED PATH '$')) AS cohort)"}
+     ), best AS (
+       SELECT user_id, score, duration_sec, finished_at, session_id, previous_week,
+              ROW_NUMBER() OVER (PARTITION BY previous_week, user_id ORDER BY ${order}) AS best_per_user
+       FROM eligible
      ), ranked AS (
-       SELECT user_id, score, duration_sec,
-              RANK() OVER (ORDER BY ${metric}) AS shared_rank,
-              COUNT(*) OVER (PARTITION BY ${tieGroup}) AS tied,
-              ROW_NUMBER() OVER (ORDER BY ${order}) AS position
+       SELECT user_id, score, duration_sec, previous_week,
+              RANK() OVER (PARTITION BY previous_week ORDER BY ${metric}) AS shared_rank,
+              COUNT(*) OVER (PARTITION BY previous_week, ${tieGroup}) AS tied,
+              ROW_NUMBER() OVER (PARTITION BY previous_week ORDER BY ${order}) AS position
        FROM best WHERE best_per_user = 1
      )
      SELECT CAST(r.user_id AS CHAR) AS userId, u.display_name AS displayName,
             u.avatar_url AS avatarUrl, r.shared_rank AS sharedRank, r.position, r.tied,
-            r.score, r.duration_sec AS durationSec
+            r.score, r.duration_sec AS durationSec,
+            ${previousCutoff === null ? 'NULL' : 'prior.shared_rank'} AS previousRank
      FROM ranked AS r JOIN users AS u ON u.id = r.user_id
-     WHERE (r.position > ? AND r.position <= ?) OR r.user_id = CAST(? AS UNSIGNED)
-       OR r.position = (SELECT own.shared_rank - 1 FROM ranked AS own WHERE own.user_id = CAST(? AS UNSIGNED))
+     ${previousCutoff === null ? '' : 'LEFT JOIN ranked AS prior ON prior.previous_week = 1 AND prior.user_id = r.user_id'}
+     WHERE r.previous_week = 0 AND ((r.position > ? AND r.position <= ?) OR r.user_id = CAST(? AS UNSIGNED)
+       OR r.position = (SELECT own.shared_rank - 1 FROM ranked AS own
+         WHERE own.previous_week = 0 AND own.user_id = CAST(? AS UNSIGNED)))
      ORDER BY r.position`,
-    [game, difficulty, asOf / 1000, asOf / 1000, game, ...(from === null ? [] : [from / 1000]),
+    [...(previousCutoff === null ? [] : [previousCutoff / 1000]),
+      game, difficulty, asOf / 1000, asOf / 1000, game,
+      ...(earliest === null ? [] : [earliest / 1000]),
+      ...(previousCutoff === null ? [] : [previousCutoff / 1000, previousCutoff / 1000]),
       ...(friends === null ? [] : [JSON.stringify([userId, ...friends])]),
       offset, offset + scorePageSize + 1, userId, userId],
   );
-  const rows = data.map(({ userId: rowUserId, displayName, avatarUrl, sharedRank, position, tied, score, durationSec }) => ({
-    position: Number(position),
-    entry: { userId: rowUserId, displayName, avatarUrl, rank: Number(sharedRank), score, durationSec,
-      mine: rowUserId === userId, tied: Number(tied) > 1 },
-  }));
+  const rows = data.map(({ userId: rowUserId, displayName, avatarUrl, sharedRank, previousRank, position, tied, score, durationSec }) => {
+    const rank = Number(sharedRank);
+    const prior = previousRank === null ? null : Number(previousRank);
+    return {
+      position: Number(position),
+      entry: { userId: rowUserId, displayName, avatarUrl, rank, score, durationSec,
+        mine: rowUserId === userId, tied: Number(tied) > 1, previousRank: prior,
+        rankDelta: prior === null ? null : prior - rank },
+    };
+  });
   const me = rows.find(({ entry }) => entry.mine)?.entry ?? null;
   return {
     entries: rows.filter(({ position }) => position > offset && position <= offset + scorePageSize).map(({ entry }) => entry),

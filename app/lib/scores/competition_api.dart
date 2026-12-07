@@ -240,6 +240,7 @@ final class LeaderboardEntry {
     required this.durationSec,
     required this.mine,
     this.tied = false,
+    this.rankDelta,
   });
 
   factory LeaderboardEntry.fromJson(Map<String, dynamic> json) =>
@@ -252,6 +253,7 @@ final class LeaderboardEntry {
         durationSec: _get<int>(json, 'durationSec'),
         mine: _get<bool>(json, 'mine'),
         tied: json['tied'] == true,
+        rankDelta: json['rankDelta'] as int?,
       );
 
   final String userId;
@@ -262,6 +264,7 @@ final class LeaderboardEntry {
   final int durationSec;
   final bool mine;
   final bool tied;
+  final int? rankDelta;
 }
 
 final class LeaderboardPage {

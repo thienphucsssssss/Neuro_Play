@@ -1096,6 +1096,7 @@ async function seedSudokuScore(userId, difficulty, finishedAt, score, durationSe
      SELECT id, user_id, game_id, difficulty, ?, ?, ?, finished_at FROM game_sessions WHERE id = CAST(? AS UNSIGNED)`,
     [score, durationSec, mistakes, String(session.insertId)],
   );
+  return String(session.insertId);
 }
 
 test('Sudoku recommendation reads only recent completed scores for the signed-in player', async (context) => {
@@ -1240,6 +1241,61 @@ test('friendships need mutual consent and restrict the leaderboard to confirmed 
   assert.equal((await alice.call('/api/friends', { username: bob.user.username })).status, 204);
   assert.equal((await remove(bob, alice, 'incoming')).status, 204);
   assert.deepEqual((await relationsOf(alice)).connections, []);
+});
+
+test('weekly movement compares shared ranks across the Vietnam Monday boundary', async (context) => {
+  const { request } = await startApi(context);
+  const { user, call } = await rankedPlayer(context, request);
+  const players = { rising: user.id };
+  for (const name of ['falling', 'leader', 'fourth', 'priorOnly', 'steady', 'newcomer']) {
+    const { username, email } = credentials();
+    const [id] = await pool.execute(
+      'INSERT INTO users (username, email, password_hash, display_name) VALUES (?, ?, ?, ?)',
+      [username, email, 'fixture', name],
+    );
+    players[name] = String(id.insertId);
+  }
+  // Monday 00:00 in Vietnam. These score windows are disjoint.
+  const boundary = Date.parse('2024-07-14T17:00:00Z');
+  const previous = { falling: 500, leader: 400, fourth: 300, rising: 200, priorOnly: 200, steady: 100 };
+  const current = { leader: 560, rising: 450, falling: 450, fourth: 350, newcomer: 200, steady: 100 };
+  for (const [name, score] of Object.entries(previous)) {
+    await seedSudokuScore(players[name], 'hard', boundary - 1, score, 25);
+  }
+  for (const [name, score] of Object.entries(current)) {
+    await seedSudokuScore(players[name], 'hard', boundary, score, 25);
+  }
+  const lateScore = await seedSudokuScore(players.rising, 'hard', boundary - 1000, 999, 10);
+  await pool.execute('UPDATE scores SET created_at = FROM_UNIXTIME(?) WHERE session_id = CAST(? AS UNSIGNED)',
+    [(boundary + 1000) / 1000, lateScore]);
+  await seedSudokuScore(players.rising, 'hard', boundary - 7 * 86400000 - 1, 1000, 1);
+  const get = async (period, offset, scope = 'global') => {
+    const response = await call('/api/leaderboard?game=sudoku&difficulty=hard' +
+      '&period=' + period + '&asOf=' + (boundary + offset) + '&scope=' + scope);
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const before = await get('week', -1);
+  assert.equal(before.me.rank, 4);
+  assert.equal(before.me.tied, true);
+  const atStart = await get('week', 0);
+  assert.equal(atStart.me.rankDelta, 2);
+  const after = await get('week', 1000);
+  const marks = Object.fromEntries(after.entries.map(row => [row.userId, [row.rank, row.previousRank, row.rankDelta]]));
+  assert.deepEqual(marks[players.rising], [2, 4, 2]);
+  assert.deepEqual(marks[players.falling], [2, 1, -1]);
+  assert.deepEqual(marks[players.steady], [6, 6, 0]);
+  assert.deepEqual(marks[players.newcomer], [5, null, null]);
+  assert.equal(after.me.previousRank, 4);
+  assert.equal(after.me.tied, true);
+  assert.deepEqual([after.ahead.rank, after.ahead.previousRank, after.ahead.rankDelta], [1, 2, 1]);
+  for (const period of ['month', 'all']) {
+    assert.equal((await get(period, 1000)).me.rankDelta, null);
+  }
+  const friends = await get('week', 1000, 'friends');
+  assert.equal(friends.me.rank, 1);
+  assert.equal(friends.me.previousRank, null);
+  assert.equal(friends.me.rankDelta, null);
 });
 
 test('leaderboard filters by Vietnam week and month boundaries using final-move timestamp', async (context) => {

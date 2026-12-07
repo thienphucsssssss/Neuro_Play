@@ -136,6 +136,65 @@ void main() {
     },
   );
 
+  testWidgets(
+    'weekly rank movement uses arrows and Vietnamese accessibility labels',
+    (tester) async {
+      final api = _MovementCompetition();
+      final auth = await _authenticate();
+      addTearDown(auth.dispose);
+      _smallWindow(tester);
+      await tester.pumpWidget(
+        _page(auth, LeaderboardPane(api: api, active: true)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('↑2'), findsNWidgets(2));
+      expect(find.text('↓1'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(RegExp('Tăng 2 hạng so với tuần trước')),
+        findsWidgets,
+      );
+      expect(
+        find.bySemanticsLabel(RegExp('Giảm 1 hạng so với tuần trước')),
+        findsWidgets,
+      );
+      for (final label in ['+2', '-1', '↑0', '↓0']) {
+        expect(find.text(label), findsNothing);
+      }
+      await tester.tap(find.text('Tuần'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tháng'));
+      await tester.pumpAndSettle();
+      expect(find.text('↑2'), findsNothing);
+      expect(find.text('↓1'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'an expired weekly board reloads once and drops the old movement',
+    (tester) async {
+      final api = _MovementCompetition(expireFirstPage: true);
+      final auth = await _authenticate();
+      addTearDown(auth.dispose);
+      _smallWindow(tester);
+      await tester.pumpWidget(
+        _page(auth, LeaderboardPane(api: api, active: true)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Tuần đã kết thúc'), findsOneWidget);
+      expect(api.requests, 1);
+      await tester.pump(const Duration(seconds: 15));
+      await tester.pumpAndSettle();
+      expect(api.requests, 2);
+      expect(find.text('Tuần đã kết thúc'), findsNothing);
+      expect(find.text('↑2'), findsNothing);
+      await tester.pump(const Duration(seconds: 15));
+      expect(api.requests, 2);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('profile renders Caro outcomes and can filter personal history', (
     tester,
   ) async {
@@ -437,6 +496,68 @@ class _FriendsCompetition extends _Competition implements FriendsApi {
       nextPage: null,
       asOf: DateTime.now().millisecondsSinceEpoch,
       friendsCount: isAccepted ? 1 : 0,
+    );
+  }
+}
+
+class _MovementCompetition extends _Competition {
+  _MovementCompetition({this.expireFirstPage = false});
+
+  final bool expireFirstPage;
+  int requests = 0;
+
+  @override
+  Future<LeaderboardPage> leaderboard(
+    String token,
+    ScoreFilter filter,
+    int page,
+    int? asOf, {
+    String? scopeVersion,
+  }) async {
+    final first = requests++ == 0;
+    final old = expireFirstPage && first;
+    final compare =
+        filter.period == ScorePeriod.week && (!expireFirstPage || old);
+    final snapshot = DateTime.now().subtract(
+      old ? const Duration(days: 8) : Duration.zero,
+    );
+    final me = LeaderboardEntry(
+      userId: '1',
+      displayName: 'Mai',
+      avatarUrl: null,
+      rank: 2,
+      score: 750,
+      durationSec: 22,
+      mine: true,
+      rankDelta: compare ? 2 : null,
+    );
+    return LeaderboardPage(
+      entries: [
+        LeaderboardEntry(
+          userId: '97',
+          displayName: 'Người dẫn đầu',
+          avatarUrl: null,
+          rank: 1,
+          score: 800,
+          durationSec: 20,
+          mine: false,
+          rankDelta: compare ? -1 : null,
+        ),
+        me,
+        const LeaderboardEntry(
+          userId: '98',
+          displayName: 'Người giữ hạng',
+          avatarUrl: null,
+          rank: 3,
+          score: 700,
+          durationSec: 23,
+          mine: false,
+          rankDelta: 0,
+        ),
+      ],
+      me: me,
+      nextPage: null,
+      asOf: snapshot.millisecondsSinceEpoch,
     );
   }
 }
