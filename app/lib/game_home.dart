@@ -526,12 +526,11 @@ class _GameHomeState extends State<GameHome> {
                 progress: _dailyProgress,
                 rewards: _rewards,
                 reloadPractice: _reloadPractice,
-                onPlay: (game) => switch (game) {
-                  ScoreGame.sudoku => unawaited(_play()),
-                  ScoreGame.rubik => unawaited(
+                onPlay: (game) async => switch (game) {
+                  ScoreGame.sudoku => _play(),
+                  ScoreGame.rubik =>
                     cubeApi == null ? null : _openCube(cubeApi),
-                  ),
-                  _ => unawaited(_openGame(game)),
+                  _ => _openGame(game),
                 },
               )
             else
