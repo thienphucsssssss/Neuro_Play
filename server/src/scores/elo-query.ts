@@ -50,10 +50,10 @@ export async function caroEloLeaderboard(
   const offset = (page - 1) * scorePageSize;
   const end = offset + scorePageSize;
   const [rows] = await pool.execute<(RatedPlayer & {
-    tied: number | string; totalMatches: number | string; totalPlayers: number | string;
+    tied: number | string; ratedMatches: number | string; totalMatches: number | string; totalPlayers: number | string;
   })[]>(
     `WITH ranked AS (
-       SELECT u.id, u.display_name, u.avatar_url, c.elo,
+       SELECT u.id, u.display_name, u.avatar_url, c.elo, c.rated_matches AS ratedMatches,
               RANK() OVER (ORDER BY c.elo DESC) AS shared_rank,
               COUNT(*) OVER (PARTITION BY c.elo) AS tied,
               SUM(c.rated_matches) OVER () AS totalMatches,
@@ -64,7 +64,7 @@ export async function caroEloLeaderboard(
          ${friends === null ? '' : "AND c.user_id IN (SELECT cohort.id FROM JSON_TABLE(?, '$[*]' COLUMNS (id BIGINT UNSIGNED PATH '$')) AS cohort)"}
      )
      SELECT CAST(id AS CHAR) AS userId, display_name AS displayName, avatar_url AS avatarUrl,
-            elo, shared_rank AS \`rank\`, position, tied, totalMatches, totalPlayers
+            elo, shared_rank AS \`rank\`, position, tied, ratedMatches, totalMatches, totalPlayers
      FROM ranked
      WHERE (position > ? AND position <= ?) OR id = CAST(? AS UNSIGNED)
        OR position = (SELECT own.shared_rank - 1 FROM ranked AS own WHERE own.id = CAST(? AS UNSIGNED))
@@ -74,8 +74,8 @@ export async function caroEloLeaderboard(
     ],
   );
 
-  const records = rows.map(({ userId, displayName, avatarUrl, elo, rank, position, tied }) => ({
-    entry: { userId, displayName, avatarUrl, elo, rank: Number(rank), tied: Number(tied) > 1 },
+  const records = rows.map(({ userId, displayName, avatarUrl, elo, rank, position, tied, ratedMatches }) => ({
+    entry: { userId, displayName, avatarUrl, elo, rank: Number(rank), tied: Number(tied) > 1, ratedMatches: Number(ratedMatches) },
     position: Number(position),
   }));
   const me = records.find(({ entry }) => entry.userId === userId)?.entry ?? null;

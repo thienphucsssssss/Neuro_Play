@@ -35,6 +35,10 @@ LeaderboardPage decodeCaroEloLeaderboard(Map<String, dynamic> json) {
         score: player.elo,
         durationSec: 0,
         mine: player.userId == myId,
+        ratedMatches: switch (raw) {
+          {'ratedMatches': final int count} => count,
+          _ => null,
+        },
         tied: switch (raw) {
           {'tied': true} => true,
           _ => false,

@@ -108,7 +108,7 @@ test('practice progress is account scoped and reads only committed, completed ro
       if (game !== 'puzzle') {
         await connection.execute(
           `INSERT INTO scores (session_id, user_id, game_id, difficulty, score, duration_sec, mistakes)
-           VALUES (?, ?, ?, 'easy', 0, 0, 0)`, [row.insertId, playerUser.id, id]);
+           VALUES (?, ?, ?, 'easy', ?, 0, 0)`, [row.insertId, playerUser.id, id, game === 'caro' ? 999 : 450]);
       }
     }
     const uncommitted = await read(first);
@@ -123,6 +123,13 @@ test('practice progress is account scoped and reads only committed, completed ro
     assert.deepEqual(separate.tasks.map(task => task.completed), [0, 0]);
     assert.equal(separate.streak, 0);
     assert.deepEqual(separate.weekPlayedDates, []);
+    const getHistory = async (tokens) => (await request('/api/scores/me', { accessToken: tokens.accessToken })).json();
+    const [ownScores, otherScores] = await Promise.all([getHistory(first), getHistory(second)]);
+    assert.equal(ownScores.stats.find(stat => stat.game === 'sudoku').totalScore, 450);
+    assert.equal(ownScores.stats.find(stat => stat.game === 'sudoku').latestDifficulty, 'easy');
+    assert.equal(ownScores.stats.find(stat => stat.game === 'caro').totalScore, 0);
+    assert.equal(ownScores.stats.find(stat => stat.game === 'caro').latestDifficulty, null);
+    assert.ok(otherScores.stats.every(stat => stat.totalScore === 0));
   } finally {
     await connection.rollback();
     connection.release();
@@ -1067,6 +1074,7 @@ test('ranked Caro plays server turns for all levels, preserves outcomes, and ran
   assert.deepEqual(history.entries.slice(0, 3).map((entry) => entry.moveCount), [225, 10, 9]);
   assert.deepEqual(history.stats.find((stat) => stat.game === 'caro'), {
     game: 'caro', played: 3, bestScore: saved[0].score, wins: 1,
+    totalScore: saved[0].score, latestDifficulty: 'easy',
   });
   const response = await call('/api/leaderboard?game=caro&difficulty=easy&period=all');
   assert.equal(response.status, 200);
@@ -1230,6 +1238,13 @@ test('leaderboard ranks one best legacy Sudoku score per player and returns your
   assert.equal(nextHistory.nextPage, null);
   assert.equal(new Set([...firstHistory.entries, ...nextHistory.entries].map((row) => row.sessionId)).size, 23);
   assert.ok(firstHistory.entries.at(-1).finishedAt > nextHistory.entries[0].finishedAt);
+  const filteredPath = '/api/scores/me?game=sudoku&difficulty=easy&sort=highScore';
+  const highFirst = await (await call(filteredPath)).json();
+  const highNext = await (await call(filteredPath + '&page=2')).json();
+  assert.deepEqual([...highFirst.entries, ...highNext.entries].map(entry => entry.score),
+    Array.from({ length: 22 }, (_, index) => 322 - index));
+  assert.ok(highFirst.entries.every(entry => entry.difficulty === 'easy'));
+  await sudokuError(await call('/api/scores/me?sort=invalid'), 400);
 });
 
 test('leaderboard ranks Rubik by quickest completed time even when a slower solve scored more', async (context) => {

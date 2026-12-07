@@ -280,23 +280,38 @@ void main() {
     final auth = await _authenticate();
     addTearDown(auth.dispose);
     _smallWindow(tester);
-    await tester.pumpWidget(
-      _page(
-        auth,
-        ProfilePane(api: api, health: const SizedBox(), active: true),
-      ),
-    );
+    await tester.pumpWidget(_page(auth, ProfilePane(api: api, active: true)));
+    await tester.pumpAndSettle();
+    expect(find.text('Tổng điểm'), findsOneWidget);
+    expect(find.text('Chuỗi ngày'), findsOneWidget);
+    expect(find.text('Tải lại hồ sơ'), findsNothing);
+    expect(find.byTooltip('Cài đặt tài khoản'), findsOneWidget);
+    await tester.tap(find.byTooltip('Cài đặt tài khoản'));
+    await tester.pumpAndSettle();
+    expect(find.text('Tên đăng nhập'), findsOneWidget);
+    expect(find.text('Email'), findsOneWidget);
+    await tester.pageBack();
     await tester.pumpAndSettle();
     final detail = find.textContaining('Hòa · 225 nước');
     await tester.ensureVisible(detail);
     expect(detail, findsOneWidget);
-    expect(find.text('Chưa có dữ liệu xem lại'), findsOneWidget);
-    expect(find.text('Xem lại ván'), findsNothing);
+    expect(find.byTooltip('Xem lại ván'), findsNothing);
     expect(find.textContaining('Lịch sử điểm'), findsOneWidget);
+    expect(find.byIcon(Icons.schedule), findsOneWidget);
 
     final puzzle = find.widgetWithText(ChoiceChip, 'Xếp hình');
-    await tester.ensureVisible(puzzle);
-    await tester.tap(puzzle);
+    await tester.scrollUntilVisible(
+      puzzle,
+      220,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(puzzle.hitTestable());
     await tester.pumpAndSettle();
     expect(api.historyFilter, ScoreGame.puzzle);
     expect(find.text('Chưa có ván đã lưu cho lựa chọn này.'), findsOneWidget);
@@ -310,16 +325,21 @@ void main() {
     final auth = await _authenticate();
     addTearDown(auth.dispose);
     _smallWindow(tester);
-    await tester.pumpWidget(
-      _page(
-        auth,
-        ProfilePane(api: api, health: const SizedBox(), active: true),
-      ),
+    await tester.pumpWidget(_page(auth, ProfilePane(api: api, active: true)));
+    await tester.pumpAndSettle();
+    final open = find.byTooltip('Xem lại ván');
+    await tester.scrollUntilVisible(
+      open,
+      220,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
     );
     await tester.pumpAndSettle();
-    final open = find.text('Xem lại ván');
-    await tester.ensureVisible(open);
-    await tester.tap(open);
+    await tester.tap(open.hitTestable());
     await tester.pumpAndSettle();
     expect(find.text('Mất kết nối'), findsOneWidget);
     await tester.tap(find.text('Thử lại'));
@@ -330,6 +350,94 @@ void main() {
     expect(find.text('Nước 2 / 2 · O · Hàng 8, cột 9'), findsOneWidget);
     expect(api.replayRequests, ['25', '25']);
   });
+
+  testWidgets(
+    'profile limits preview to five, opens full history and keeps cached scores offline',
+    (tester) async {
+      final api = _Competition()..historyCount = 7;
+      final auth = await _authenticate();
+      addTearDown(auth.dispose);
+      _smallWindow(tester);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.4;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(_page(auth, ProfilePane(api: api, active: true)));
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.schedule), findsNWidgets(5));
+      expect(tester.takeException(), isNull);
+      final more = find.text('Xem thêm');
+      await tester.scrollUntilVisible(
+        more,
+        360,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(more.hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.schedule), findsNWidgets(7));
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      api.failHistory = true;
+      await tester
+          .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+          .onRefresh();
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Đang hiển thị dữ liệu đã tải gần nhất.'),
+        findsOneWidget,
+      );
+      expect(find.byIcon(Icons.schedule), findsNWidgets(5));
+    },
+  );
+
+  testWidgets(
+    'shows the same personal records and uses a compact history filter',
+    (tester) async {
+      final api = _ProfileHistoryCompetition();
+      final auth = await _authenticate();
+      addTearDown(auth.dispose);
+      _smallWindow(tester);
+      await tester.pumpWidget(_page(auth, ProfilePane(api: api, active: true)));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Kỷ lục điểm cá nhân theo trò'), findsOneWidget);
+      expect(find.text('Không lỗi'), findsOneWidget);
+      final more = find.text('Xem thêm');
+      await tester.scrollUntilVisible(
+        more,
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(more.hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Kỷ lục điểm cá nhân theo trò'), findsOneWidget);
+      expect(find.text('Không lỗi'), findsOneWidget);
+      expect(find.text('Hôm qua'), findsOneWidget);
+      expect(find.text('Tuần trước'), findsOneWidget);
+      expect(find.text('Độ khó'), findsNothing);
+      final scrollCue = find.byTooltip('Xem thêm trò chơi trong bộ lọc');
+      await tester.tap(scrollCue.hitTestable());
+      await tester.pumpAndSettle();
+      expect(scrollCue, findsNothing);
+      expect(
+        find.widgetWithText(ChoiceChip, 'Rubik').hitTestable(),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Bộ lọc'));
+      await tester.pumpAndSettle();
+      expect(find.text('Độ khó'), findsOneWidget);
+      expect(find.text('Sắp xếp'), findsOneWidget);
+      await tester.tap(find.byType(DropdownButton<ScoreHistorySort>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Điểm cao nhất').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Áp dụng'));
+      await tester.pumpAndSettle();
+      expect(api.sort, ScoreHistorySort.highScore);
+      expect(find.text('Tuần trước'), findsNothing);
+    },
+  );
 }
 
 class _CaroRankingCompetition extends _FriendsCompetition
@@ -483,6 +591,8 @@ class _Competition implements CompetitionApi, CaroReplayApi {
   ScoreFilter? lastFilter;
   bool failLeaderboard = false;
   bool replayAvailable = false;
+  bool failHistory = false;
+  int historyCount = 1;
   final replayRequests = <String>[];
 
   @override
@@ -564,22 +674,24 @@ class _Competition implements CompetitionApi, CaroReplayApi {
     int page,
   ) async {
     historyFilter = game;
+    if (failHistory) throw const AuthRequestException('Mất kết nối');
     return ScoreHistoryPage(
       entries: game == ScoreGame.puzzle
           ? []
           : [
-              ScoreHistoryEntry(
-                sessionId: '25',
-                game: ScoreGame.caro,
-                difficulty: ScoreDifficulty.easy,
-                score: 0,
-                durationSec: 202,
-                mistakes: 0,
-                moveCount: 225,
-                outcome: RoundOutcome.draw,
-                finishedAt: DateTime.utc(2026, 11, 20),
-                replayAvailable: replayAvailable,
-              ),
+              for (var row = 0; row < historyCount; row++)
+                ScoreHistoryEntry(
+                  sessionId: '${25 + row}',
+                  game: ScoreGame.caro,
+                  difficulty: ScoreDifficulty.easy,
+                  score: 0,
+                  durationSec: 202,
+                  mistakes: 0,
+                  moveCount: 225,
+                  outcome: RoundOutcome.draw,
+                  finishedAt: DateTime.utc(2026, 11, 20),
+                  replayAvailable: replayAvailable,
+                ),
             ],
       stats: const [],
       nextPage: null,
@@ -588,6 +700,63 @@ class _Competition implements CompetitionApi, CaroReplayApi {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _ProfileHistoryCompetition extends _Competition
+    implements FilteredScoreHistoryApi {
+  ScoreHistorySort sort = ScoreHistorySort.recent;
+
+  @override
+  Future<ScoreHistoryPage> scoreHistory(
+    String token,
+    ScoreGame? game,
+    int page,
+  ) => filteredHistory(token, game, page);
+
+  @override
+  Future<ScoreHistoryPage> filteredHistory(
+    String token,
+    ScoreGame? game,
+    int page, {
+    ScoreDifficulty? difficulty,
+    ScoreHistorySort sort = ScoreHistorySort.recent,
+  }) async {
+    this.sort = sort;
+    final now = DateTime.now().toUtc().add(const Duration(hours: 7));
+    final monday = DateTime.utc(now.year, now.month, now.day - now.weekday + 1);
+    return ScoreHistoryPage(
+      entries: [
+        for (final (index, date) in [
+          now,
+          now.subtract(const Duration(days: 1)),
+          monday.subtract(const Duration(days: 3)),
+          monday.subtract(const Duration(days: 4)),
+          monday.subtract(const Duration(days: 5)),
+          monday.subtract(const Duration(days: 6)),
+        ].indexed)
+          ScoreHistoryEntry(
+            sessionId: '${index + 1}',
+            game: ScoreGame.sudoku,
+            difficulty: ScoreDifficulty.easy,
+            score: 950 - index,
+            durationSec: 60,
+            mistakes: index,
+            moveCount: null,
+            outcome: RoundOutcome.solved,
+            finishedAt: date.subtract(const Duration(hours: 7)),
+          ),
+      ],
+      stats: const [
+        GameScoreStats(
+          game: ScoreGame.sudoku,
+          played: 6,
+          bestScore: 950,
+          wins: 0,
+        ),
+      ],
+      nextPage: null,
+    );
+  }
 }
 
 class _FriendsCompetition extends _Competition implements FriendsApi {

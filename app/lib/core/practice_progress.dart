@@ -17,6 +17,11 @@ final class PracticeProgress {
   int get level => 1 + totalXp ~/ xpPerLevel;
   int get levelXp => totalXp % xpPerLevel;
 
+  ({int level, int levelXp}) experience({int missionXp = 0}) {
+    final xp = totalXp + missionXp;
+    return (level: 1 + xp ~/ xpPerLevel, levelXp: xp % xpPerLevel);
+  }
+
   bool contains(String sessionId) => _rounds.containsKey(sessionId);
 
   PracticeProgress record(String sessionId, DateTime day) => contains(sessionId)

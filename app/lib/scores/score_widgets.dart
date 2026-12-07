@@ -81,20 +81,23 @@ class ScoreFilterField<T> extends StatelessWidget {
 }
 
 class ScoreAvatar extends StatelessWidget {
-  const ScoreAvatar({required this.name, this.url, super.key});
+  const ScoreAvatar({required this.name, this.url, this.size = 40, super.key});
   final String name;
   final String? url;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
     final trimmed = name.trim();
     final fallback = CircleAvatar(
+      radius: size / 2,
       backgroundColor: NeuroTheme.primaryContainer,
       foregroundColor: NeuroTheme.onPrimaryContainer,
       child: Text(
         trimmed.isEmpty
             ? '•'
             : String.fromCharCode(trimmed.runes.first).toUpperCase(),
+        style: size > 48 ? Theme.of(context).textTheme.headlineMedium : null,
       ),
     );
     final uri = Uri.tryParse(url ?? '');
@@ -105,7 +108,7 @@ class ScoreAvatar extends StatelessWidget {
     }
     return ClipOval(
       child: SizedBox.square(
-        dimension: 40,
+        dimension: size,
         child: Image.network(
           uri.toString(),
           fit: BoxFit.cover,

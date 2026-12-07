@@ -29,10 +29,9 @@ class HomeProgress extends StatelessWidget {
     final claimed = status?.claimedToday ?? false;
     final pending = status != null && !claimed;
     final streak = status?.streak;
-    final localXp = progress?.totalXp;
-    final xp = localXp == null ? null : localXp + (missionXp ?? 0);
-    final level = xp == null ? null : 1 + xp ~/ PracticeProgress.xpPerLevel;
-    final levelXp = xp == null ? null : xp % PracticeProgress.xpPerLevel;
+    final experience = progress?.experience(missionXp: missionXp ?? 0);
+    final level = experience?.level;
+    final levelXp = experience?.levelXp;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: NeuroTheme.card,

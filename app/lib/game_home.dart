@@ -136,7 +136,12 @@ class _GameHomeState extends State<GameHome> {
   Future<void> _loadPractice() async {
     try {
       final progress = await _store.load();
-      if (mounted) setState(() => _progress = progress);
+      if (mounted) {
+        setState(() {
+          _progress = progress;
+          _loadFailed = false;
+        });
+      }
     } on Exception {
       if (mounted) setState(() => _loadFailed = true);
     }
@@ -151,6 +156,11 @@ class _GameHomeState extends State<GameHome> {
         if (mounted) setState(() => _saveFailed = true);
       }
     });
+  }
+
+  Future<void> _reloadPractice() async {
+    await _writes;
+    if (mounted) await _loadPractice();
   }
 
   PracticeProgress? _record(SudokuResult result, DateTime now) {
@@ -509,16 +519,19 @@ class _GameHomeState extends State<GameHome> {
               const SizedBox.shrink(),
             if (_visited.contains(2))
               ProfilePane(
+                key: ValueKey(auth.user?.id),
                 api: widget.competitionApi,
-                health: widget.health,
                 active: _destination == 2,
-                badges: switch (_dailyProgress) {
-                  final controller? => DailyProgressSection(
-                    controller: controller,
-                    title: 'Huy hiệu',
-                    builder: (snapshot) => PracticeBadges(progress: snapshot),
+                practice: progress,
+                progress: _dailyProgress,
+                rewards: _rewards,
+                reloadPractice: _reloadPractice,
+                onPlay: (game) => switch (game) {
+                  ScoreGame.sudoku => unawaited(_play()),
+                  ScoreGame.rubik => unawaited(
+                    cubeApi == null ? null : _openCube(cubeApi),
                   ),
-                  null => null,
+                  _ => unawaited(_openGame(game)),
                 },
               )
             else
