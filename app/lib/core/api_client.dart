@@ -26,6 +26,7 @@ class ApiClient
         RewardsApi,
         DailyProgressApi,
         CompetitionApi,
+        FilteredScoreHistoryApi,
         CaroLeaderboardApi,
         FriendsApi,
         CaroReplayApi,
@@ -416,11 +417,25 @@ class ApiClient
     String token,
     ScoreGame? game,
     int page,
-  ) => _authorizedJson(
+  ) => filteredHistory(token, game, page);
+
+  @override
+  Future<ScoreHistoryPage> filteredHistory(
+    String token,
+    ScoreGame? game,
+    int page, {
+    ScoreDifficulty? difficulty,
+    ScoreHistorySort sort = ScoreHistorySort.recent,
+  }) => _authorizedJson(
     '/api/scores/me',
     token,
     ScoreHistoryPage.fromJson,
-    query: {'page': page, if (game != null) 'game': game.name},
+    query: {
+      'page': page,
+      if (game != null) 'game': game.name,
+      if (difficulty != null) 'difficulty': difficulty.name,
+      if (sort != ScoreHistorySort.recent) 'sort': sort.name,
+    },
   );
 
   @override

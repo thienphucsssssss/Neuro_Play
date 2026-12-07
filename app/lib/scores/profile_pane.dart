@@ -1,48 +1,56 @@
 import 'dart:async';
 
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../auth/auth_controller.dart';
+import '../auth/auth_models.dart';
+import '../core/daily_progress.dart';
+import '../core/daily_progress_widgets.dart';
 import '../core/neuro_theme.dart';
-import '../games/caro/caro_replay.dart';
-import '../games/game_widgets.dart';
-import '../matches/elo_badge.dart';
+import '../core/practice_progress.dart';
+import '../core/rewards_api.dart';
+import 'caro_leaderboard_api.dart';
 import 'competition_api.dart';
-import 'score_paging.dart';
+import 'profile_history.dart';
+import 'profile_widgets.dart';
 import 'score_widgets.dart';
 
 class ProfilePane extends StatefulWidget {
   const ProfilePane({
     required this.api,
-    required this.health,
-    this.badges,
     required this.active,
+    this.practice,
+    this.progress,
+    this.rewards,
+    this.reloadPractice,
+    this.onPlay,
     super.key,
   });
   final CompetitionApi api;
-  final Widget health;
-  final Widget? badges;
   final bool active;
+  final PracticeProgress? practice;
+  final DailyProgressController? progress;
+  final RewardsController? rewards;
+  final Future<void> Function()? reloadPractice;
+  final ValueChanged<ScoreGame>? onPlay;
 
   @override
   State<ProfilePane> createState() => _ProfilePaneState();
 }
 
 class _ProfilePaneState extends State<ProfilePane> {
+  static const _previewCount = 5;
   ScoreGame? _filter;
-  late final _pager = ScorePaging<ScoreHistoryEntry, ScoreHistoryPage>(
-    fetch: (page) {
-      final game = _filter;
-      return context.read<AuthController>().requestWithSession(
-        (token) => widget.api.scoreHistory(token, game, page),
-      );
-    },
-    items: (page) => page.entries,
-    next: (page) => page.nextPage,
-    id: (row) => row.sessionId,
-  );
+  int _request = 0;
+  List<GameScoreStats>? _stats;
+  Map<ScoreGame, Future<ProfileRank>> _ranks = const {};
+  late final _pager = historyPager((page) {
+    final game = _filter;
+    return context.read<AuthController>().requestWithSession(
+      (token) => widget.api.scoreHistory(token, game, page),
+    );
+  });
 
   @override
   void initState() {
@@ -58,7 +66,7 @@ class _ProfilePaneState extends State<ProfilePane> {
 
   void _refreshAfterBuild() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.active) unawaited(_pager.refresh());
+      if (mounted && widget.active) unawaited(_refresh());
     });
   }
 
@@ -68,52 +76,152 @@ class _ProfilePaneState extends State<ProfilePane> {
     super.dispose();
   }
 
-  Future<void> _refresh() async {
-    await context.read<AuthController>().reloadProfile();
-    if (mounted) await _pager.refresh();
+  Future<void> _loadHistory({
+    bool clear = false,
+    bool updateStats = false,
+  }) async {
+    final request = ++_request;
+    final auth = context.read<AuthController>();
+    await _pager.refresh(clear: clear);
+    if (!mounted || request != _request || _pager.error != null) return;
+    final page = _pager.latest;
+    if (page == null || (!updateStats && _stats != null)) return;
+    final api = widget.api;
+    setState(() {
+      _stats = page.stats;
+      _ranks = {
+        for (final stat in page.stats)
+          if (stat.game != ScoreGame.caro && stat.played > 0)
+            stat.game: _readRank(() => _weeklyRank(auth, stat)),
+        if (api case final CaroLeaderboardApi caro)
+          ScoreGame.caro: _readRank(() => _caroRank(auth, caro)),
+      };
+    });
   }
 
-  void _openReplay(CaroReplayApi api, ScoreHistoryEntry entry) {
+  Future<ProfileRank> _readRank(
+    Future<LeaderboardEntry?> Function() load,
+  ) async {
+    try {
+      final entry = await load();
+      return (
+        rank: entry?.rank,
+        ratedMatches: entry?.ratedMatches,
+        failed: false,
+      );
+    } on Exception {
+      return (rank: null, ratedMatches: null, failed: true);
+    }
+  }
+
+  Future<LeaderboardEntry?> _weeklyRank(
+    AuthController auth,
+    GameScoreStats stat,
+  ) async {
+    final game = stat.game;
+    final difficulty = game == ScoreGame.rubik
+        ? ScoreDifficulty.medium
+        : stat.latestDifficulty;
+    if (!game.difficulties.contains(difficulty)) return null;
+    final result = await auth.requestWithSession(
+      (token) => widget.api.leaderboard(
+        token,
+        (
+          game: game,
+          difficulty: difficulty!,
+          period: ScorePeriod.week,
+          scope: ScoreScope.global,
+        ),
+        1,
+        null,
+      ),
+    );
+    return result.me;
+  }
+
+  Future<LeaderboardEntry?> _caroRank(
+    AuthController auth,
+    CaroLeaderboardApi api,
+  ) async {
+    final result = await auth.requestWithSession(
+      (token) => api.caroEloLeaderboard(token, ScoreScope.global, 1),
+    );
+    return result.me;
+  }
+
+  Future<void> _refresh() async {
     final auth = context.read<AuthController>();
+    await Future.wait([
+      _loadHistory(updateStats: true),
+      auth.reloadProfile(),
+      if (widget.reloadPractice case final reload?) reload(),
+      if (widget.progress case final progress?) progress.refresh(),
+      if (widget.rewards case final rewards?) rewards.refresh(),
+    ]);
+  }
+
+  void _settings(AuthUser user) {
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => SavedCaroReplay(
-          load: () => auth.requestWithSession(
-            (token) => api.caroReplay(token, entry.sessionId),
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: const Text('Cài đặt')),
+          body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Text('Tài khoản', style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 12),
+              ListTile(
+                leading: const Icon(Icons.alternate_email),
+                title: const Text('Tên đăng nhập'),
+                subtitle: SelectableText('@${user.username}'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.email_outlined),
+                title: const Text('Email'),
+                subtitle: SelectableText(user.email),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  Future<void> _logout(AuthController auth) async {
-    final yes = await showModalBottomSheet<bool>(
-      context: context,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Đăng xuất khỏi Neuro Play?',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Đăng xuất'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Ở lại'),
-            ),
-          ],
-        ),
+  void _openHistory() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            ProfileHistoryScreen(api: widget.api, initialFilter: _filter),
       ),
     );
-    if (mounted && yes == true) await auth.logout();
+  }
+
+  Future<void> _logout(AuthController auth) async {
+    final yes = await showDialog<bool>(
+      context: context,
+      useRootNavigator: false,
+      builder: (context) => AlertDialog(
+        title: const Text('Đăng xuất khỏi Neuro Play?'),
+        content: const Text('Bạn có thể đăng nhập lại để tiếp tục chơi.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Ở lại'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            style: TextButton.styleFrom(foregroundColor: NeuroTheme.error),
+            child: const Text('Đăng xuất'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || yes != true) return;
+    await auth.logout();
+    if (auth.message case final message? when mounted && auth.user != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 
   @override
@@ -121,130 +229,151 @@ class _ProfilePaneState extends State<ProfilePane> {
     final auth = context.watch<AuthController>();
     final user = auth.user;
     if (user == null) return const SizedBox.shrink();
-    final replayApi = switch (widget.api) {
-      final CaroReplayApi api => api,
-      _ => null,
-    };
+    final type = Theme.of(context).textTheme;
     return ListenableBuilder(
-      listenable: _pager,
-      builder: (context, _) => ScorePageScroll(
-        onRefresh: _refresh,
-        children: [
-          ListTile(
-            tileColor: NeuroTheme.card,
-            leading: ScoreAvatar(name: user.displayName, url: user.avatarUrl),
-            title: Text(user.displayName),
-            subtitle: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 6,
-              children: [
-                Text('@${user.username}\n${user.email}'),
-                EloBadge(rating: user.elo),
-              ],
+      listenable: Listenable.merge([_pager, widget.progress, widget.rewards]),
+      builder: (context, _) {
+        final stats = _stats;
+        final total =
+            stats == null || stats.any((game) => game.totalScore == null)
+            ? null
+            : stats.fold(0, (total, game) => total + game.totalScore!);
+        final historyError = _pager.error;
+        final error = historyError ?? (auth.profileRetry ? auth.message : null);
+        final showPreview =
+            _pager.rows.length > _previewCount || _pager.nextPage != null;
+        final preview = _pager.rows.take(_previewCount);
+        return ScorePageScroll(
+          onRefresh: _refresh,
+          children: [
+            ProfileSummary(
+              user: user,
+              practice: widget.practice,
+              missionXp: widget.progress?.progress?.missionXp,
+              streak: widget.rewards?.status?.streak,
+              totalScore: total,
+              openSettings: () => _settings(user),
             ),
-          ),
-          if (auth.message case final message?)
-            Semantics(liveRegion: true, child: Text(message)),
-          TextButton(
-            onPressed: auth.busy ? null : _refresh,
-            child: const Text('Tải lại hồ sơ'),
-          ),
-          ?widget.badges,
-          if (_pager.latest case final page?) ...[
-            Text(
-              'Thống kê theo trò',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            for (final stats in page.stats)
-              ListTile(
-                tileColor: NeuroTheme.card,
-                title: Text(stats.game.label),
-                subtitle: Text(
-                  '${stats.played} ván'
-                  '${stats.game == ScoreGame.caro ? ' · ${stats.wins} thắng' : ''}'
-                  '${stats.bestScore == null ? '' : ' · Cao nhất ${scoreNumber(stats.bestScore!)} điểm'}',
-                ),
+            if (error != null)
+              _ProfileError(
+                message: error,
+                hasData: stats != null,
+                onRetry: _refresh,
               ),
-          ],
-          Text('Lịch sử điểm', style: Theme.of(context).textTheme.titleMedium),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              for (final game in [null, ...ScoreGame.values])
-                ChoiceChip(
-                  label: Text(game?.label ?? 'Tất cả'),
-                  selected: _filter == game,
-                  onSelected: (_) {
-                    if (game == _filter) return;
-                    setState(() => _filter = game);
-                    unawaited(_pager.refresh(clear: true));
-                  },
+            if (widget.progress case final progress?)
+              DailyProgressSection(
+                controller: progress,
+                title: 'Huy hiệu',
+                builder: (snapshot) => PracticeBadges(progress: snapshot),
+              ),
+            if (stats == null && historyError == null) const ProfileSkeleton(),
+            if (stats != null) ...[
+              Text('Thống kê theo trò', style: type.titleLarge),
+              ProfileGames(stats: stats, ranks: _ranks, onPlay: widget.onPlay),
+              Text('Lịch sử điểm', style: type.titleLarge),
+              ProfileHistoryFilters(
+                selected: _filter,
+                onSelect: (next) {
+                  _filter = next;
+                  unawaited(_loadHistory(clear: true));
+                },
+              ),
+              if (_pager.rows.isEmpty && _pager.loading)
+                const LinearProgressIndicator(
+                  semanticsLabel: 'Đang tải lịch sử điểm',
+                ),
+              if (_pager.rows.isEmpty &&
+                  !_pager.loading &&
+                  historyError == null)
+                Text(
+                  _filter == null
+                      ? 'Chơi một ván để bắt đầu lưu thành tích.'
+                      : 'Chưa có ván đã lưu cho lựa chọn này.',
+                ),
+              if (preview.any((entry) => isProfileScoreRecord(entry, stats)))
+                const ProfileRecordLegend(),
+              for (final entry in preview)
+                ProfileHistoryRow(
+                  entry: entry,
+                  api: widget.api,
+                  personalBest: isProfileScoreRecord(entry, stats),
+                ),
+              if (showPreview)
+                OutlinedButton(
+                  onPressed: _openHistory,
+                  child: const Text('Xem thêm'),
                 ),
             ],
-          ),
-          for (final entry in _pager.rows)
-            _HistoryRow(
-              entry: entry,
-              onReplay:
-                  entry.game == ScoreGame.caro &&
-                      entry.replayAvailable &&
-                      replayApi != null
-                  ? () => _openReplay(replayApi, entry)
-                  : null,
+            const SizedBox(height: 8),
+            Card(
+              margin: EdgeInsets.zero,
+              color: NeuroTheme.card,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Tài khoản', style: type.titleSmall),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      minTileHeight: NeuroTheme.touch,
+                      leading: const Icon(Icons.settings_outlined),
+                      title: const Text('Cài đặt tài khoản'),
+                      trailing: const Icon(Icons.chevron_right, size: 20),
+                      onTap: () => _settings(user),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      minTileHeight: NeuroTheme.touch,
+                      leading: const Icon(Icons.logout_rounded),
+                      title: const Text('Đăng xuất'),
+                      textColor: NeuroTheme.error,
+                      iconColor: NeuroTheme.error,
+                      onTap: auth.busy ? null : () => _logout(auth),
+                    ),
+                  ],
+                ),
+              ),
             ),
-          ScoreListStatus(
-            pager: _pager,
-            empty: 'Chưa có ván đã lưu cho lựa chọn này.',
-          ),
-          const Divider(),
-          widget.health,
-          OutlinedButton(
-            onPressed: auth.busy ? null : () => _logout(auth),
-            child: const Text('Đăng xuất'),
-          ),
-        ],
-      ),
+          ],
+        );
+      },
     );
   }
 }
 
-class _HistoryRow extends StatelessWidget {
-  const _HistoryRow({required this.entry, this.onReplay});
-  final ScoreHistoryEntry entry;
-  final VoidCallback? onReplay;
+class _ProfileError extends StatelessWidget {
+  const _ProfileError({
+    required this.message,
+    required this.hasData,
+    required this.onRetry,
+  });
+  final String message;
+  final bool hasData;
+  final VoidCallback onRetry;
 
   @override
-  Widget build(BuildContext context) {
-    final date = DateFormat('dd/MM/yyyy HH:mm')
-        .format(entry.finishedAt.toUtc().add(const Duration(hours: 7)));
-    final detail = switch (entry.game) {
-      ScoreGame.sudoku => '${entry.mistakes} lỗi',
-      ScoreGame.puzzle => '${entry.moveCount ?? 0} bước',
-      ScoreGame.rubik => '${entry.moveCount ?? 0} nước',
-      ScoreGame.caro => '${entry.outcome.label} · ${entry.moveCount ?? 0} nước',
-    };
-    return ListTile(
-      tileColor: NeuroTheme.card,
-      title: Text(
-        '${entry.game.label} · ${entry.game.difficultyLabel(entry.difficulty)}',
-      ),
-      subtitle: Column(
+  Widget build(BuildContext context) => Card(
+    margin: EdgeInsets.zero,
+    color: NeuroTheme.errorFill,
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            '${scoreNumber(entry.score)} điểm · ${roundTime(Duration(seconds: entry.durationSec))} · $detail\n$date',
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              message,
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(color: NeuroTheme.error),
+            ),
           ),
-          if (onReplay case final open?)
-            TextButton.icon(
-              onPressed: open,
-              icon: const Icon(Icons.replay),
-              label: const Text('Xem lại ván'),
-            )
-          else if (entry.game == ScoreGame.caro)
-            const Text('Chưa có dữ liệu xem lại'),
+          if (hasData) const Text('Đang hiển thị dữ liệu đã tải gần nhất.'),
+          TextButton(onPressed: onRetry, child: const Text('Thử lại')),
         ],
       ),
-    );
-  }
+    ),
+  );
 }

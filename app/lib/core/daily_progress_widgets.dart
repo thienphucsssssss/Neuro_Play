@@ -418,21 +418,87 @@ class _MissionRow extends StatelessWidget {
 }
 
 class PracticeBadges extends StatelessWidget {
-  const PracticeBadges({required this.progress, super.key});
+  const PracticeBadges({
+    required this.progress,
+    this.showAll = false,
+    super.key,
+  });
 
   final DailyProgress progress;
+  final bool showAll;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    spacing: 8,
-    children: [
-      Text('Huy hiệu', style: Theme.of(context).textTheme.titleLarge),
-      Text('Chuỗi chơi dài nhất · ${progress.longestStreak} ngày'),
-      for (final badge in progress.badges)
-        _BadgeTile(badge: badge, streak: progress.streak),
-    ],
-  );
+  Widget build(BuildContext context) {
+    final type = Theme.of(context).textTheme;
+    if (showAll) {
+      return LayoutBuilder(
+        builder: (context, bounds) {
+          const gap = 8.0;
+          final columns = bounds.maxWidth >= 384 ? 3 : 2;
+          final width = (bounds.maxWidth - (columns - 1) * gap) / columns;
+          return Wrap(
+            spacing: gap,
+            runSpacing: gap,
+            children: [
+              for (final badge in progress.badges)
+                SizedBox(
+                  width: width,
+                  child: _BadgeTile(badge: badge, streak: progress.streak),
+                ),
+            ],
+          );
+        },
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 4,
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text('Huy hiệu', style: type.titleLarge)),
+            if (progress.badges.isNotEmpty)
+              TextButton(
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => Scaffold(
+                      appBar: AppBar(title: const Text('Tất cả huy hiệu')),
+                      body: ListView(
+                        padding: const EdgeInsets.all(16),
+                        children: [
+                          PracticeBadges(progress: progress, showAll: true),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                child: const Text('Xem tất cả'),
+              ),
+          ],
+        ),
+        if (progress.badges.isEmpty)
+          const Text('Chơi một ván để bắt đầu bộ sưu tập.')
+        else
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: IntrinsicHeight(
+              child: Row(
+                spacing: 8,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final badge in progress.badges.take(4))
+                    SizedBox(
+                      width: 116,
+                      child: _BadgeTile(badge: badge, streak: progress.streak),
+                    ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 }
 
 class _BadgeTile extends StatelessWidget {
@@ -443,10 +509,10 @@ class _BadgeTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme;
+    final type = Theme.of(context).textTheme;
     final (name, icon, condition) = switch (badge.code) {
       'first-day' => (
-        'Bắt đầu luyện tập',
+        'Khởi đầu',
         Icons.flag_outlined,
         'Hoàn thành ít nhất một nhiệm vụ trong ngày.',
       ),
@@ -462,28 +528,24 @@ class _BadgeTile extends StatelessWidget {
       ),
     };
     final date = badge.earnedOn;
-    return Card(
-      margin: EdgeInsets.zero,
-      child: ListTile(
-        minTileHeight: NeuroTheme.touch,
-        leading: CircleAvatar(
-          backgroundColor: date == null
-              ? color.surfaceContainerHighest
-              : color.primaryContainer,
-          foregroundColor: date == null
-              ? color.onSurfaceVariant
-              : color.onPrimaryContainer,
-          child: Icon(icon),
-        ),
-        title: Text(name),
-        subtitle: Text(
-          date == null
-              ? 'Chưa đạt · Kỷ lục ${badge.progress}/${badge.target} ngày'
-              : 'Đã đạt',
-        ),
-        trailing: Icon(
-          date == null ? Icons.lock_outline : Icons.check_circle_outline,
-        ),
+    final achieved = date != null;
+    final caption = achieved
+        ? 'Đã đạt'
+        : '${badge.progress}/${badge.target} ngày';
+    final remaining = (badge.target - streak).clamp(0, badge.target);
+    final (badgeFill, foreground) = !achieved
+        ? (const Color(0xFFE9EBED), const Color(0xFF4C5159))
+        : badge.code == 'first-day'
+        ? (const Color(0xFFFFCB58), const Color(0xFF663D09))
+        : (NeuroTheme.primaryPressed, NeuroTheme.onPrimary);
+    return Material(
+      color: NeuroTheme.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(NeuroTheme.cardRadius),
+        side: const BorderSide(color: NeuroTheme.rule),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
         onTap: () => showModalBottomSheet<void>(
           context: context,
           showDragHandle: true,
@@ -495,15 +557,65 @@ class _BadgeTile extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               spacing: 12,
               children: [
-                Text(name, style: Theme.of(context).textTheme.titleLarge),
+                Text(name, style: type.titleLarge),
                 Text(condition),
                 Text(
                   date == null
-                      ? 'Còn ${badge.target - streak} ngày đến mốc'
+                      ? 'Còn $remaining ngày đến mốc'
                       : 'Đạt ngày ${DateFormat('dd/MM/yyyy').format(DateTime.parse(date))}',
                 ),
               ],
             ),
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
+          child: Column(
+            spacing: 7,
+            children: [
+              CircleAvatar(
+                radius: 25,
+                backgroundColor: badgeFill,
+                foregroundColor: foreground,
+                child: Icon(icon, size: 29),
+              ),
+              Text(name, textAlign: TextAlign.center, style: type.labelLarge),
+              if (achieved)
+                Wrap(
+                  spacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    const Icon(
+                      Icons.check_circle,
+                      size: 14,
+                      color: NeuroTheme.success,
+                    ),
+                    Text(
+                      caption,
+                      style: type.bodySmall?.copyWith(
+                        color: NeuroTheme.success,
+                      ),
+                    ),
+                  ],
+                )
+              else ...[
+                Text(
+                  caption,
+                  style: type.bodyMedium?.copyWith(color: foreground),
+                ),
+                LinearProgressIndicator(
+                  value: badge.target <= 0
+                      ? 0
+                      : (badge.progress / badge.target).clamp(0.0, 1.0),
+                  semanticsLabel: 'Tiến độ $name',
+                  color: NeuroTheme.muted,
+                  backgroundColor: NeuroTheme.inset,
+                  minHeight: 8,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ],
+            ],
           ),
         ),
       ),

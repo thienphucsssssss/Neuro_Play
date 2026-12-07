@@ -79,13 +79,15 @@ export function createScoresRouter(pool: Pool, authenticate: RequestHandler) {
   });
 
   router.get('/scores/me', noStore(), authenticate, async (request, response) => {
-    const { game, page } = request.query;
+    const { game, page, difficulty, sort } = request.query;
     const number = pageOf(page);
-    if ((game !== undefined && !isScoreGame(game)) || number === null) {
+    if ((game !== undefined && !isScoreGame(game)) || number === null ||
+        (difficulty !== undefined && !isDifficulty(difficulty)) ||
+        (sort !== undefined && sort !== 'recent' && sort !== 'highScore')) {
       return response.status(400).json(invalid);
     }
     const user: UserProfile = response.locals.user;
-    return response.json(await scoreHistory(pool, user.id, game ?? null, number));
+    return response.json(await scoreHistory(pool, user.id, game ?? null, number, { difficulty, sort }));
   });
   router.use(handleRankedError);
   return router;

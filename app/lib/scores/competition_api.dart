@@ -99,6 +99,18 @@ abstract interface class CompetitionApi {
 
 typedef RankedMove = ({String sessionId, int moveNo, int cellIndex});
 
+enum ScoreHistorySort { recent, highScore }
+
+abstract interface class FilteredScoreHistoryApi {
+  Future<ScoreHistoryPage> filteredHistory(
+    String token,
+    ScoreGame? game,
+    int page, {
+    ScoreDifficulty? difficulty,
+    ScoreHistorySort sort = ScoreHistorySort.recent,
+  });
+}
+
 abstract interface class CaroReplayApi {
   Future<CaroReplayRecord> caroReplay(String token, String sessionId);
 }
@@ -241,6 +253,7 @@ final class LeaderboardEntry {
     required this.mine,
     this.tied = false,
     this.rankDelta,
+    this.ratedMatches,
   });
 
   factory LeaderboardEntry.fromJson(Map<String, dynamic> json) =>
@@ -265,6 +278,7 @@ final class LeaderboardEntry {
   final bool mine;
   final bool tied;
   final int? rankDelta;
+  final int? ratedMatches;
 }
 
 final class LeaderboardPage {
@@ -350,6 +364,8 @@ final class GameScoreStats {
     required this.played,
     required this.bestScore,
     this.bestDurationSec,
+    this.totalScore,
+    this.latestDifficulty,
     required this.wins,
   });
 
@@ -359,12 +375,17 @@ final class GameScoreStats {
     bestScore: _get<int?>(json, 'bestScore'),
     wins: _get<int>(json, 'wins'),
     bestDurationSec: json['bestDurationSec'] as int?,
+    totalScore: json['totalScore'] as int?,
+    latestDifficulty: ScoreDifficulty.values
+        .asNameMap()[json['latestDifficulty']],
   );
 
   final ScoreGame game;
   final int played;
   final int? bestScore;
   final int? bestDurationSec;
+  final int? totalScore;
+  final ScoreDifficulty? latestDifficulty;
   final int wins;
 }
 

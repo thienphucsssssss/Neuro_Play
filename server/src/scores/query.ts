@@ -115,7 +115,9 @@ export async function leaderboard(
   };
 }
 
-export async function scoreHistory(pool: Pool, userId: string, game: ScoreGame | null, page: number) {
+export async function scoreHistory(pool: Pool, userId: string, game: ScoreGame | null, page: number,
+  options: { difficulty?: Difficulty; sort?: 'recent' | 'highScore' } = {},
+) {
   const offset = (page - 1) * scorePageSize;
   const [rows] = await pool.query<HistoryRow[]>(
     `SELECT CAST(s.session_id AS CHAR) AS sessionId, g.code AS game, s.difficulty,
@@ -135,9 +137,10 @@ export async function scoreHistory(pool: Pool, userId: string, game: ScoreGame |
      LEFT JOIN rubik_ranked_progress AS rubik ON rubik.session_id = s.session_id
      WHERE s.user_id = CAST(? AS UNSIGNED) AND g.code IN ('sudoku','puzzle','caro','rubik')
        AND gs.status = 'completed' ${game === null ? '' : 'AND g.code = ?'}
-     ORDER BY gs.finished_at DESC, s.session_id DESC
+       ${options.difficulty === undefined ? '' : 'AND s.difficulty = ?'}
+     ORDER BY ${options.sort === 'highScore' ? 's.score DESC, ' : ''}gs.finished_at DESC, s.session_id DESC
      LIMIT ${scorePageSize + 1} OFFSET ?`,
-    [userId, ...(game === null ? [] : [game]), offset],
+    [userId, ...(game === null ? [] : [game]), ...(options.difficulty === undefined ? [] : [options.difficulty]), offset],
   );
   interface Stats extends RowDataPacket {
     game: ScoreGame;
@@ -145,12 +148,23 @@ export async function scoreHistory(pool: Pool, userId: string, game: ScoreGame |
     bestScore: number | null;
     bestDurationSec: number | null;
     wins: number | string;
+    totalScore: number | string;
+    latestDifficulty: Difficulty | null;
   }
   const [stats] = await pool.execute<Stats[]>(
-    `SELECT g.code AS game, COUNT(s.session_id) AS played, MAX(s.score) AS bestScore,
+    `WITH saved AS (
+       SELECT s.session_id, s.game_id, s.score, s.duration_sec, s.difficulty,
+              ROW_NUMBER() OVER (PARTITION BY s.game_id
+                ORDER BY gs.finished_at DESC, s.session_id DESC) AS recency
+       FROM scores AS s JOIN game_sessions AS gs ON gs.id = s.session_id
+       WHERE s.user_id = CAST(? AS UNSIGNED) AND gs.status = 'completed'
+     )
+     SELECT g.code AS game, COUNT(s.session_id) AS played, MAX(s.score) AS bestScore,
             CASE WHEN g.code = 'rubik' THEN MIN(s.duration_sec) END AS bestDurationSec,
-            COALESCE(SUM(r.outcome = 'win'), 0) AS wins
-     FROM games AS g LEFT JOIN scores AS s ON s.game_id = g.id AND s.user_id = CAST(? AS UNSIGNED)
+            COALESCE(SUM(r.outcome = 'win'), 0) AS wins,
+            COALESCE(SUM(s.score), 0) AS totalScore,
+            MAX(CASE WHEN s.recency = 1 THEN CAST(s.difficulty AS CHAR) END) AS latestDifficulty
+     FROM games AS g LEFT JOIN saved AS s ON s.game_id = g.id
      LEFT JOIN ranked_game_progress AS r ON r.session_id = s.session_id
      WHERE g.code IN ('sudoku','puzzle','caro','rubik')
      GROUP BY g.id, g.code ORDER BY g.id`,
@@ -163,8 +177,8 @@ export async function scoreHistory(pool: Pool, userId: string, game: ScoreGame |
         ...(entry.game === 'caro' ? { replayAvailable: Boolean(replayAvailable) } : {}),
         finishedAt: new Date(Number(finishedSeconds) * 1000).toISOString() };
     }),
-    stats: stats.map(({ game, played, bestScore, bestDurationSec, wins }) =>
-      ({ game, played: Number(played), bestScore, wins: Number(wins),
+    stats: stats.map(({ game, played, bestScore, bestDurationSec, wins, totalScore, latestDifficulty }) =>
+      ({ game, played: Number(played), bestScore, wins: Number(wins), totalScore: Number(totalScore), latestDifficulty,
         ...(game === 'rubik' ? { bestDurationSec } : {}) })),
     nextPage: rows.length > scorePageSize ? page + 1 : null,
   };
