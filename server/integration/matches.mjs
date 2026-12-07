@@ -33,7 +33,8 @@ const cleanupMatches = new Set();
 
 before(async () => {
   await pool.query('SELECT elo FROM users LIMIT 0');
-  await pool.query('SELECT id FROM matches LIMIT 0');
+  await pool.query('SELECT id, game FROM matches LIMIT 0');
+  await pool.query('SELECT user_id FROM caro_ratings LIMIT 0');
 });
 
 after(async () => {
@@ -96,9 +97,11 @@ async function setup(context, { accessTtl } = {}) {
     return socket;
   }
 
-  async function invite(host, guest, requestId = randomUUID()) {
+  async function invite(host, guest, requestId = randomUUID(), game = 'sudoku') {
     const match = await json('/api/matches', {
-      body: { username: guest.username, difficulty: 'easy', requestId },
+      body: game === 'caro'
+        ? { username: guest.username, game, requestId }
+        : { username: guest.username, difficulty: 'easy', requestId },
       accessToken: host.accessToken, expected: 201,
     });
     cleanupMatches.add(match.id);
@@ -286,6 +289,148 @@ test('ELO standings share ranks, paginate by position and return the viewer outs
   assert.equal((await api.json(path, { accessToken: cancelled.accessToken })).me, null);
   const pastEnd = await api.json(`${path}?page=999999`, { accessToken: viewer.accessToken });
   assert.deepEqual(pastEnd, { entries: [], me: first.me, nextPage: null });
+});
+
+async function startCaro(api, host, guest) {
+  const a = await api.connect(host);
+  const b = await api.connect(guest);
+  const invitation = event(b, 'match:invite');
+  const match = await api.invite(host, guest, randomUUID(), 'caro');
+  assert.equal(match.game, 'caro');
+  assert.equal((await invitation).id, match.id);
+  const quiet = await api.json('/api/matches', { accessToken: guest.accessToken });
+  assert.ok(quiet.matches.every((row) => row.id !== match.id));
+  const scoped = await api.json('/api/matches?game=caro', { accessToken: guest.accessToken });
+  assert.ok(scoped.matches.some((row) => row.id === match.id));
+  await api.accept(guest, match);
+  await send(a, 'join', match.id);
+  await send(b, 'join', match.id);
+  await send(a, 'ready', match.id);
+  const countdown = await send(b, 'ready', match.id);
+  assert.equal(countdown.status, 'countdown');
+  assert.equal(countdown.board, '0'.repeat(225));
+  assert.equal(countdown.turn, null);
+  const ready = [event(a, 'match:start', match.id), event(b, 'match:start', match.id)];
+  await api.advance(3_000);
+  const [left, right] = await Promise.all(ready);
+  assert.deepEqual([left.game, left.turn, left.moveNo, left.board], ['caro', 'host', 0, '0'.repeat(225)]);
+  assert.equal(left.board, right.board);
+  return { a, b, match };
+}
+
+async function caroLedger(matchId) {
+  const [rows] = await pool.execute(
+    `SELECT p.role, r.outcome, r.elo_before AS eloBefore, r.elo_after AS eloAfter,
+            u.elo AS sudokuElo, cr.elo AS caroElo, cr.rated_matches AS ratedMatches
+     FROM match_results r JOIN match_players p ON p.match_id = r.match_id AND p.user_id = r.user_id
+     JOIN users u ON u.id = p.user_id LEFT JOIN caro_ratings cr ON cr.user_id = u.id
+     WHERE r.match_id = ? ORDER BY FIELD(p.role, 'host', 'guest')`, [matchId]);
+  return rows.map((row) => [row.role, row.outcome, row.eloBefore, row.eloAfter, row.sudokuElo, row.caroElo, row.ratedMatches]);
+}
+
+test('Caro respects the shared turn and awards separate ELO once for a board win', async (context) => {
+  const api = await setup(context);
+  const host = await api.account();
+  const guest = await api.account();
+  const outsider = await api.account();
+  const { a, b, match } = await startCaro(api, host, guest);
+  await api.snapshot(outsider, match, 404);
+  const concurrentSudoku = await api.invite(outsider, guest);
+  await api.accept(guest, concurrentSudoku, 409);
+  assert.equal((await api.json('/api/leaderboard/elo?game=caro', { accessToken: host.accessToken })).me, null);
+
+  const play = (socket, move) => socket.timeout(5_000).emitWithAck('match:move', { matchId: match.id, ...move });
+  assert.ok([409, 422].includes((await play(b, { moveNo: 1, cellIndex: 0, value: 2 })).status));
+  const first = { moveNo: 1, cellIndex: 112, value: 1 };
+  const broadcast = event(b, 'match:progress', match.id);
+  const initial = await send(a, 'move', match.id, first);
+  assert.equal(initial.turn, 'guest');
+  assert.equal((await broadcast).board[112], '1');
+  assert.equal((await send(a, 'move', match.id, first)).moveNo, 1);
+  assert.ok([409, 422].includes((await play(b, { moveNo: 2, cellIndex: 112, value: 2 })).status));
+  assert.ok([400, 409, 422].includes((await play(b, { moveNo: 2, cellIndex: 0, value: 1 })).status));
+  for (let i = 0; i < 4; i++) {
+    await send(b, 'move', match.id, { moveNo: 2 * i + 2, cellIndex: i, value: 2 });
+    if (i < 3) await send(a, 'move', match.id, { moveNo: 2 * i + 3, cellIndex: 113 + i, value: 1 });
+  }
+
+  const last = { moveNo: 9, cellIndex: 116, value: 1 };
+  const settled = await Promise.all([send(a, 'move', match.id, last), send(a, 'move', match.id, last)]);
+  assert.deepEqual(settled.map(row => row.result.eloAfter), [1016, 1016]);
+  assert.deepEqual(settled[0].winningLine, [112, 113, 114, 115, 116]);
+  assert.equal(settled[0].turn, null);
+  assert.deepEqual(await caroLedger(match.id), [
+    ['host', 'win', 1000, 1016, 1000, 1016, 1],
+    ['guest', 'loss', 1000, 984, 1000, 984, 1],
+  ]);
+  const hostBoard = await api.json('/api/leaderboard/elo?game=caro', { accessToken: host.accessToken });
+  assert.equal(hostBoard.me.elo, 1016);
+  const guestBoard = await api.json('/api/leaderboard/elo?game=caro', { accessToken: guest.accessToken });
+  assert.equal(guestBoard.me.elo, 984);
+  assert.ok(guestBoard.ahead.elo > guestBoard.me.elo);
+  assert.equal((await api.json('/api/leaderboard/elo', { accessToken: host.accessToken })).me, null);
+});
+
+test('Caro restores the same board on reconnect, then settles a missed lease or forfeit', async (context) => {
+  const api = await setup(context);
+  const host = await api.account();
+  const guest = await api.account();
+  const { a, b, match } = await startCaro(api, host, guest);
+  await send(a, 'move', match.id, { moveNo: 1, cellIndex: 224, value: 1 });
+  b.disconnect();
+  await delay(50);
+  await api.advance(20_000);
+  const restored = await api.connect(guest);
+  const state = await send(restored, 'join', match.id);
+  assert.deepEqual([state.board[224], state.moveNo, state.turn], ['1', 1, 'guest']);
+  await send(restored, 'move', match.id, { moveNo: 2, cellIndex: 0, value: 2 });
+  await send(a, 'heartbeat', match.id);
+  restored.disconnect();
+  await delay(50);
+  await api.advance(40_000);
+  await send(a, 'heartbeat', match.id);
+  await api.advance(5_001);
+  const expired = await api.snapshot(host, match);
+  assert.deepEqual([expired.reason, expired.result.outcome, expired.result.eloAfter], ['disconnected', 'win', 1016]);
+
+  const other = await startCaro(api, host, guest);
+  const forfeited = await api.json('/api/matches/' + other.match.id + '/forfeit',
+    { body: {}, accessToken: host.accessToken });
+  assert.equal(forfeited.reason, 'forfeit');
+  assert.equal(forfeited.result.outcome, 'loss');
+  const ledger = await caroLedger(other.match.id);
+  assert.equal(ledger.length, 2);
+  assert.deepEqual(ledger.map((row) => row.slice(4)).map(([sudoku, _caro, games]) => [sudoku, games]), [[1000, 2], [1000, 2]]);
+});
+
+test('a full legal Caro board draws and eligible players share ELO rank', async (context) => {
+  const api = await setup(context);
+  const host = await api.account();
+  const guest = await api.account();
+  const { a, b, match } = await startCaro(api, host, guest);
+  const cells = [[], []];
+  for (let index = 0; index < 225; index++) {
+    const row = Math.floor(index / 15), column = index % 15;
+    cells[(row + 2 * column) % 4 < 2 ? 0 : 1].push(index);
+  }
+  assert.deepEqual(cells.map((group) => group.length), [113, 112]);
+  let final;
+  for (let index = 0; index < 225; index++) {
+    const player = index % 2;
+    final = await send(player === 0 ? a : b, 'move', match.id, {
+      moveNo: index + 1, cellIndex: cells[player][Math.floor(index / 2)], value: player + 1,
+    });
+    assert.equal(final.status, index === 224 ? 'ended' : 'playing');
+  }
+  assert.equal(final.result.outcome, 'draw');
+  assert.equal(final.board.includes('0'), false);
+  assert.deepEqual(await caroLedger(match.id), [
+    ['host', 'draw', 1000, 1000, 1000, 1000, 1],
+    ['guest', 'draw', 1000, 1000, 1000, 1000, 1],
+  ]);
+  const me = (await api.json('/api/leaderboard/elo?game=caro', { accessToken: host.accessToken })).me;
+  const other = (await api.json('/api/leaderboard/elo?game=caro', { accessToken: guest.accessToken })).me;
+  assert.equal(me.rank, other.rank);
 });
 
 test('reconnect restores a private board, accepts exact receipts and settles a missed lease', async (context) => {

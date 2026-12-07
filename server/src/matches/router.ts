@@ -20,8 +20,10 @@ export function createMatchesRouter(store: MatchStore, authenticate: RequestHand
     next();
   }, authenticate);
   router.get('/', async (_request, response) => {
+    const { game = 'sudoku' } = _request.query;
+    if (game !== 'sudoku' && game !== 'caro') return response.status(400).json(invalidInput);
     const user: UserProfile = response.locals.user;
-    response.json({ matches: await store.list(user.id) });
+    return response.json({ matches: await store.list(user.id, game) });
   });
   router.get('/:id', async (request, response) => {
     const { id } = request.params;
@@ -32,13 +34,15 @@ export function createMatchesRouter(store: MatchStore, authenticate: RequestHand
   router.post('/', express.json({ limit: '2kb' }), async (request, response) => {
     const body: unknown = request.body;
     if (!isRecord(body)) return response.status(400).json(invalidInput);
-    const { difficulty, requestId } = body;
+    const { game = 'sudoku', requestId } = body;
+    const difficulty = game === 'caro' ? 'medium' : body.difficulty;
     const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
-    if (!/^[a-z0-9_]{3,32}$/.test(username) || !isSudokuDifficulty(difficulty) || !isMatchId(requestId)) {
+    if ((game !== 'sudoku' && game !== 'caro') ||
+        !/^[a-z0-9_]{3,32}$/.test(username) || !isSudokuDifficulty(difficulty) || !isMatchId(requestId)) {
       return response.status(400).json(invalidInput);
     }
     const user: UserProfile = response.locals.user;
-    return response.status(201).json(await store.invite(user.id, username, difficulty, requestId));
+    return response.status(201).json(await store.invite(user.id, username, difficulty, requestId, game));
   });
   for (const action of ['accept', 'decline', 'cancel', 'forfeit'] as const) {
     router.post(`/:id/${action}`, async (request, response) => {

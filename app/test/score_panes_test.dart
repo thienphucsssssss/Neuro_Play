@@ -5,6 +5,7 @@ import 'package:game_tri_tue/auth/auth_controller.dart';
 import 'package:game_tri_tue/auth/auth_models.dart';
 import 'package:game_tri_tue/core/neuro_theme.dart';
 import 'package:game_tri_tue/games/caro/caro_board.dart';
+import 'package:game_tri_tue/scores/caro_leaderboard_api.dart';
 import 'package:game_tri_tue/scores/competition_api.dart';
 import 'package:game_tri_tue/scores/leaderboard_pane.dart';
 import 'package:game_tri_tue/scores/friends_api.dart';
@@ -136,6 +137,83 @@ void main() {
     },
   );
 
+  testWidgets('Caro uses ELO and keeps the solo leaderboard available', (
+    tester,
+  ) async {
+    final api = _CaroRankingCompetition();
+    final auth = await _authenticate();
+    addTearDown(auth.dispose);
+    _smallWindow(tester);
+    await tester.pumpWidget(
+      _page(auth, LeaderboardPane(api: api, active: true)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cờ Caro'));
+    await tester.pumpAndSettle();
+
+    expect(api.eloCalls.last, (ScoreScope.global, 1, null));
+    expect(find.text('Đối kháng · ELO'), findsOneWidget);
+    expect(find.text('Còn 26 ELO để vượt hạng #2.'), findsOneWidget);
+    expect(find.text('2 · Đồng hạng'), findsNWidgets(2));
+    expect(find.text('Kỳ xếp hạng'), findsNothing);
+    expect(find.byIcon(Icons.schedule), findsNothing);
+
+    await tester.tap(find.text('Bạn bè'));
+    await tester.pumpAndSettle();
+    expect(api.eloCalls.last, (ScoreScope.friends, 1, null));
+    expect(find.text('Bạn chưa có bạn bè.'), findsOneWidget);
+    expect(
+      find.text('Chưa có hạng ELO Caro trong nhóm bạn bè.'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Chơi một trận đối kháng để có hạng ELO.'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Đấu máy'));
+    await tester.pumpAndSettle();
+    expect(api.lastFilter?.game, ScoreGame.caro);
+    expect(api.lastFilter?.scope, ScoreScope.friends);
+    expect(find.text('Kỳ xếp hạng'), findsOneWidget);
+    expect(find.text('Độ khó'), findsOneWidget);
+    expect(find.text('Còn 26 ELO để vượt hạng #2.'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Caro ELO screen restarts paging after an updated board', (
+    tester,
+  ) async {
+    final api = _CaroRankingCompetition(stalePage: true);
+    final auth = await _authenticate();
+    addTearDown(auth.dispose);
+    _smallWindow(tester);
+    await tester.pumpWidget(_page(auth, CaroEloLeaderboardScreen(api: api)));
+    await tester.pumpAndSettle();
+    expect(find.text('ELO Cờ Caro'), findsOneWidget);
+    expect(find.text('Đấu máy'), findsNothing);
+    final scrollable = find.descendant(
+      of: find.byType(CustomScrollView),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.text('Tải thêm'),
+      250,
+      scrollable: scrollable,
+    );
+    await tester.tap(find.text('Tải thêm'));
+    await tester.pumpAndSettle();
+
+    expect(api.eloCalls, [
+      (ScoreScope.global, 1, null),
+      (ScoreScope.global, 2, 'old'),
+      (ScoreScope.global, 1, null),
+    ]);
+    expect(find.text('Đấu thủ mới'), findsOneWidget);
+    expect(find.text('Đấu thủ đầu'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'weekly rank movement uses arrows and Vietnamese accessibility labels',
     (tester) async {
@@ -252,6 +330,101 @@ void main() {
     expect(find.text('Nước 2 / 2 · O · Hàng 8, cột 9'), findsOneWidget);
     expect(api.replayRequests, ['25', '25']);
   });
+}
+
+class _CaroRankingCompetition extends _FriendsCompetition
+    implements CaroLeaderboardApi {
+  _CaroRankingCompetition({this.stalePage = false});
+
+  final bool stalePage;
+  final eloCalls = <(ScoreScope, int, String?)>[];
+
+  @override
+  Future<LeaderboardPage> caroEloLeaderboard(
+    String token,
+    ScoreScope scope,
+    int page, {
+    int? asOf,
+    String? scopeVersion,
+  }) async {
+    eloCalls.add((scope, page, scopeVersion));
+    if (scope == ScoreScope.friends) {
+      return const LeaderboardPage(
+        entries: [],
+        me: null,
+        nextPage: null,
+        asOf: 123,
+        friendsCount: 0,
+        scopeVersion: 'friends',
+      );
+    }
+    if (page == 2 && stalePage) {
+      throw const AuthRequestException(
+        'Bảng ELO đã thay đổi.',
+        statusCode: 409,
+      );
+    }
+    final refreshed = stalePage && eloCalls.length > 1;
+    const me = LeaderboardEntry(
+      userId: '1',
+      displayName: 'Mai',
+      avatarUrl: null,
+      rank: 4,
+      score: 1100,
+      durationSec: 0,
+      mine: true,
+    );
+    const ahead = LeaderboardEntry(
+      userId: '3',
+      displayName: 'Đồng hạng',
+      avatarUrl: null,
+      rank: 2,
+      score: 1125,
+      durationSec: 0,
+      mine: false,
+      tied: true,
+    );
+    return LeaderboardPage(
+      entries: [
+        LeaderboardEntry(
+          userId: refreshed ? '7' : '2',
+          displayName: refreshed ? 'Đấu thủ mới' : 'Đấu thủ đầu',
+          avatarUrl: null,
+          rank: 1,
+          score: refreshed ? 1230 : 1200,
+          durationSec: 0,
+          mine: false,
+        ),
+        ahead,
+        const LeaderboardEntry(
+          userId: '4',
+          displayName: 'An',
+          avatarUrl: null,
+          rank: 2,
+          score: 1125,
+          durationSec: 0,
+          mine: false,
+          tied: true,
+        ),
+        me,
+        for (var rank = 5; stalePage && rank <= 15; rank++)
+          LeaderboardEntry(
+            userId: 'caro-$rank',
+            displayName: 'Người chơi $rank',
+            avatarUrl: null,
+            rank: rank,
+            score: 1090 - rank,
+            durationSec: 0,
+            mine: false,
+          ),
+      ],
+      me: me,
+      ahead: ahead,
+      nextPage: stalePage && !refreshed ? 2 : null,
+      asOf: refreshed ? 124 : 123,
+      scopeVersion: refreshed ? 'new' : 'old',
+    );
+  }
 }
 
 typedef _Page = ({List<String> items, int? next});

@@ -38,6 +38,8 @@ Vào **Trang chủ → Sudoku → Thách đấu 1 đấu 1** để mời theo t�
 
 Mở **Tin nhắn** trên thanh Trang chủ và chọn **Tin nhắn mới** để nhập tên tài khoản đối phương. Hộp thư hiện tin gần nhất, trạng thái online, giờ gửi và số tin chưa đọc. Mở cuộc trò chuyện để đọc tin. Nếu mất phản hồi khi gửi, dùng **Thử lại** trên tin đang chờ. [Kế hoạch Tuần 10](docs/week-10-realtime-chat-plan.md)
 
+Mở **Cờ Caro → Đối kháng 1–1** để mời người chơi theo tên tài khoản. Xem ELO Caro trong sảnh hoặc ở **Xếp hạng → Cờ Caro → Đối kháng · ELO**. Chọn **Đấu máy** để xem bảng điểm của các ván chơi với máy.
+
 Trong bàn Sudoku chơi đơn, chọn **Gợi ý · 5 điểm** để mở bước suy luận dưới lưới. Với bước chắc chắn, **Xem số** dùng cùng lượt đã mở. Nhận điểm ở **Trang chủ → Điểm danh** hoặc từ bảng điểm danh trong ván. Từ màn chọn độ khó, chọn **Quét đề Sudoku** để chụp hoặc chọn ảnh đề in 9×9, căn vùng cắt rồi sửa những ô cần kiểm tra. **Xem lời giải** chỉ mở khi đề có đúng một nghiệm. Ảnh được xử lý trên Android và đề chụp không ghi điểm. [Kế hoạch Tuần 11](docs/week-11-ai-coach-sudoku-ocr-plan.md)
 
 Để bật diễn giải AI qua GroqCloud, thêm `COACH_LLM_KEY` vào `server/.env` rồi khởi động lại Node.js. Mặc định máy chủ dùng endpoint Chat Completions của GroqCloud với `openai/gpt-oss-20b`. Có thể đặt `COACH_LLM_MODEL` để đổi model hoặc cấu hình cả `COACH_LLM_URL` và `COACH_LLM_MODEL` cho một endpoint khác. Máy chủ gửi kỹ thuật và hai lựa chọn diễn giải tiếng Việt đã kiểm tra để mô hình chọn. Gợi ý dự phòng vẫn dùng được khi thiếu khóa hoặc dịch vụ gặp lỗi.
@@ -59,6 +61,7 @@ SOURCE server/sql/007_reward_events.sql;
 SOURCE server/sql/008_caro_turns.sql;
 SOURCE server/sql/009_rubik_ranked.sql;
 SOURCE server/sql/010_friendships.sql;
+SOURCE server/sql/011_caro_elo.sql;
 ```
 
 Lệnh `SOURCE` dùng đường dẫn tương đối với thư mục mở MySQL client. Tạo tài khoản ứng dụng với quyền `SELECT`, `INSERT`, `UPDATE`, `DELETE` trên database này. Sao chép `server/.env.example` thành `server/.env` nếu chưa có file cấu hình, rồi điền host, cổng và thông tin tài khoản. Kiểm tra kết nối và dữ liệu mẫu bằng `npm.cmd run db:check` trong `server/`.
@@ -69,7 +72,7 @@ Khi nâng từ Tuần 9, nạp `006_direct_chat.sql` để tạo bảng hộp th
 
 Khi cập nhật bản có điểm danh, nạp `007_reward_events.sql` bằng tài khoản quản trị trước khi khởi động máy chủ.
 
-Khi cập nhật bản Rubik Xếp hạng, nạp `009_rubik_ranked.sql` trước khi khởi động máy chủ. Nạp tiếp `010_friendships.sql` để bật Xếp hạng Bạn bè.
+Khi cập nhật bản Rubik Xếp hạng, nạp `009_rubik_ranked.sql` trước khi khởi động máy chủ. Nạp tiếp `010_friendships.sql` để bật Xếp hạng Bạn bè và `011_caro_elo.sql` để bật Caro đối kháng.
 
 Khi cập nhật bản xem lại Caro, nạp `008_caro_turns.sql` trước khi khởi động máy chủ. Các ván Caro xếp hạng có đủ lịch sử nước đi sẽ mở được từ **Hồ sơ → Lịch sử điểm**.
 
