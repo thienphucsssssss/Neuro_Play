@@ -3,7 +3,10 @@ import type { ErrorRequestHandler, RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import type { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import type { UserProfile } from '../auth/live-session.ts';
+import { recordBadgeFriendship } from '../badges/dirty.ts';
 import { record, validId } from '../chat/input.ts';
+import { transact } from '../config/transaction.ts';
+import { lockRewardAccount } from '../rewards/store.ts';
 
 interface Relation extends RowDataPacket {
   userId: string;
@@ -74,12 +77,15 @@ export function createFriendsRouter(pool: Pool, authenticate: RequestHandler) {
     if (!other) return response.status(404).json({ error: 'Không tìm thấy tài khoản này.' });
     if (other.id === user.id) return response.status(400).json(invalid);
     const { ids, byLow } = pair(user.id, other.id);
-    await pool.execute(
-      `INSERT INTO friendships (user_low, user_high, requested_by_low)
-       VALUES (CAST(? AS UNSIGNED), CAST(? AS UNSIGNED), ?)
-       ON DUPLICATE KEY UPDATE requested_by_low = requested_by_low`,
-      [...ids, byLow],
-    );
+    await transact(pool, async (connection) => {
+      for (const id of ids) await lockRewardAccount(connection, id);
+      await connection.execute(
+        `INSERT INTO friendships (user_low, user_high, requested_by_low)
+         VALUES (CAST(? AS UNSIGNED), CAST(? AS UNSIGNED), ?)
+         ON DUPLICATE KEY UPDATE requested_by_low = requested_by_low`,
+        [...ids, byLow],
+      );
+    });
     return response.status(204).end();
   });
 
@@ -88,12 +94,24 @@ export function createFriendsRouter(pool: Pool, authenticate: RequestHandler) {
     const { userId } = request.params;
     if (!validId(userId) || userId === user.id) return response.status(400).json(invalid);
     const { ids, byLow } = pair(user.id, userId);
-    const [updated] = await pool.execute<ResultSetHeader>(
-      `UPDATE friendships SET accepted_at = COALESCE(accepted_at, CURRENT_TIMESTAMP(3))
-       WHERE ${byPair} AND requested_by_low = ?`,
-      [...ids, !byLow],
-    );
-    if (updated.affectedRows === 0) {
+    const accepted = await transact(pool, async (connection) => {
+      for (const id of ids) await lockRewardAccount(connection, id);
+      const [updated] = await connection.execute<ResultSetHeader>(
+        `UPDATE friendships SET accepted_at = CURRENT_TIMESTAMP(3)
+         WHERE ${byPair} AND requested_by_low = ? AND accepted_at IS NULL`,
+        [...ids, !byLow],
+      );
+      if (updated.affectedRows > 0) {
+        await recordBadgeFriendship(connection, ids);
+        return true;
+      }
+      const [[existing]] = await connection.execute<RowDataPacket[]>(
+        `SELECT 1 FROM friendships WHERE ${byPair} AND requested_by_low = ? AND accepted_at IS NOT NULL`,
+        [...ids, !byLow],
+      );
+      return Boolean(existing);
+    });
+    if (!accepted) {
       return response.status(404).json({ error: 'Lời mời kết bạn đã thay đổi.' });
     }
     return response.status(204).end();

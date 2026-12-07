@@ -1,4 +1,5 @@
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
+import { markBadgeDirty } from '../badges/dirty.ts';
 import { rewardDay } from './store.ts';
 
 export const missionXp = 10;
@@ -36,6 +37,8 @@ export async function awardDailyMission(
     [userId, awardKey(day, 'sudoku'), awardKey(day, 'ranked')],
   );
   if (Number(row.completed) === 2) await insertAward(connection, userId, day, 'chest');
+  // Sudoku and ranked sessions are saved in this same transaction.
+  await markBadgeDirty(connection, userId);
 }
 
 interface MissionAwards extends RowDataPacket {

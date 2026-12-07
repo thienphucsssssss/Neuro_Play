@@ -1,4 +1,5 @@
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
+import { markBadgeDirty } from '../badges/dirty.ts';
 import { transact } from '../config/transaction.ts';
 
 const dayMs = 86_400_000;
@@ -75,6 +76,7 @@ export function checkIn(pool: Pool, userId: string, localDate: string) {
       'INSERT INTO reward_events (user_id, event_key, delta, receipt) VALUES (CAST(? AS UNSIGNED), ?, ?, ?)',
       [userId, `checkin:${localDate}`, awarded, JSON.stringify({ streak, bonusPoints })],
     );
+    await markBadgeDirty(connection, userId);
     return { stale: false as const, status: await readStatus(connection, userId, now),
       claim: { awarded, basePoints, bonusPoints, alreadyClaimed: false } };
   });

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
+import { markBadgeDirty } from '../badges/dirty.ts';
 import { transact } from '../config/transaction.ts';
 import { caroCells, caroWins } from '../ranked/rules.ts';
 import { generateSudoku, newSudokuSeed } from '../sudoku/generator.ts';
@@ -209,6 +210,7 @@ async function endMatch(db: PoolConnection, match: Match, players: Player[],
   const [host, guest] = players;
   const rated = winner !== null || reason === 'completed';
   if (match.status !== 'invited') {
+    if (rated) await lockAccounts(db, players);
     const ratings = await lockRatings(db, players, match.game, rated);
     const hostBefore = ratings.get(host.userId)!;
     const guestBefore = ratings.get(guest.userId)!;
@@ -232,6 +234,9 @@ async function endMatch(db: PoolConnection, match: Match, players: Player[],
         `INSERT INTO match_results (match_id, user_id, outcome, duration_sec, mistakes, score, elo_before, elo_after)
          VALUES (?, CAST(? AS UNSIGNED), ?, ?, ?, ?, ?, ?)`,
         [match.id, player.userId, outcome, duration, player.mistakes, player.score, before, after]);
+    }
+    if (rated) {
+      for (const id of playerIds(players)) await markBadgeDirty(db, id);
     }
     await db.execute('DELETE FROM active_match_players WHERE match_id = ?', [match.id]);
   }

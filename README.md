@@ -63,6 +63,7 @@ SOURCE server/sql/009_rubik_ranked.sql;
 SOURCE server/sql/010_friendships.sql;
 SOURCE server/sql/011_caro_elo.sql;
 SOURCE server/sql/012_profile_preferences.sql;
+SOURCE server/sql/013_badges.sql;
 ```
 
 Lệnh `SOURCE` dùng đường dẫn tương đối với thư mục mở MySQL client. Tạo tài khoản ứng dụng với quyền `SELECT`, `INSERT`, `UPDATE`, `DELETE` trên database này. Sao chép `server/.env.example` thành `server/.env` nếu chưa có file cấu hình, rồi điền host, cổng và thông tin tài khoản. Kiểm tra kết nối và dữ liệu mẫu bằng `npm.cmd run db:check` trong `server/`.
@@ -76,6 +77,8 @@ Khi cập nhật bản có điểm danh, nạp `007_reward_events.sql` bằng t�
 Khi cập nhật bản Rubik Xếp hạng, nạp `009_rubik_ranked.sql` trước khi khởi động máy chủ. Nạp tiếp `010_friendships.sql` để bật Xếp hạng Bạn bè và `011_caro_elo.sql` để bật Caro đối kháng.
 
 Hồ sơ đợt 2 cần `012_profile_preferences.sql` để lưu ảnh đại diện, mục tiêu tuần và quyền chia sẻ theo tài khoản.
+
+Hệ thống huy hiệu cần `013_badges.sql` sau `012_profile_preferences.sql`. Dừng máy chủ cũ trước khi nạp migration. Khi khởi động lại, máy chủ sẽ khởi tạo huy hiệu từ lịch sử theo từng lô và lưu điểm tiếp tục. Các cấp đã đạt trước mốc khởi tạo được nhận tự động. XP huy hiệu được lưu riêng với số dư điểm dùng để mua gợi ý.
 
 Khi cập nhật bản xem lại Caro, nạp `008_caro_turns.sql` trước khi khởi động máy chủ. Các ván Caro xếp hạng có đủ lịch sử nước đi sẽ mở được từ **Hồ sơ → Lịch sử điểm**.
 
