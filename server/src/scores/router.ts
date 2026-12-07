@@ -38,6 +38,7 @@ export function createScoresRouter(pool: Pool, authenticate: RequestHandler) {
     const cutoff = asOf === undefined ? now :
       typeof asOf === 'string' && /^[0-9]{13}$/.test(asOf) ? Number(asOf) : null;
     if (!isScoreGame(game) || !isDifficulty(difficulty) || (game === 'puzzle' && difficulty === 'medium') ||
+        (game === 'rubik' && difficulty !== 'medium') ||
         (period !== 'week' && period !== 'month' && period !== 'all') || number === null ||
         cutoff === null || cutoff > now) {
       return response.status(400).json(invalid);

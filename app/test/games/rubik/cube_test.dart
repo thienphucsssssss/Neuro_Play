@@ -1,7 +1,20 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_tri_tue/games/rubik/cube.dart';
 
 void main() {
+  test('matches ranked server facelets for the shared turn sequences', () {
+    final cases = jsonDecode(
+      File('../server/test-support/rubik-facelets.json').readAsStringSync(),
+    ) as List;
+    for (final entry in cases.cast<Map<String, dynamic>>()) {
+      final moves = (entry['moves'] as List).cast<String>().map(CubeMove.parse);
+      expect(CubeState.solved.applyAll(moves).facelets, entry['facelets']);
+    }
+  });
+
   const solved = 'UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB';
   const scramble = ['R', "U'", 'F2', 'L', 'D2', "B'", 'R2'];
   final moves = scramble.map(CubeMove.parse).toList();

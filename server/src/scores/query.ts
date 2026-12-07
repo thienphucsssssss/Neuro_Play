@@ -87,7 +87,8 @@ export async function scoreHistory(pool: Pool, userId: string, game: ScoreGame |
     `SELECT CAST(s.session_id AS CHAR) AS sessionId, g.code AS game, s.difficulty,
             s.score, s.duration_sec AS durationSec, s.mistakes,
             COALESCE(r.outcome, 'solved') AS outcome, UNIX_TIMESTAMP(gs.finished_at) AS finishedSeconds,
-            CASE g.code WHEN 'puzzle' THEN r.move_no
+            CASE g.code WHEN 'rubik' THEN rubik.move_no
+                        WHEN 'puzzle' THEN r.move_no
                         WHEN 'caro' THEN 2 * r.move_no - IF(r.computer_cell_index IS NULL, 1, 0)
                         ELSE NULL END AS moveCount,
             CASE WHEN g.code = 'caro' THEN (
@@ -97,7 +98,8 @@ export async function scoreHistory(pool: Pool, userId: string, game: ScoreGame |
      FROM scores AS s JOIN game_sessions AS gs ON gs.id = s.session_id
      JOIN games AS g ON g.id = s.game_id
      LEFT JOIN ranked_game_progress AS r ON r.session_id = s.session_id
-     WHERE s.user_id = CAST(? AS UNSIGNED) AND g.code IN ('sudoku','puzzle','caro')
+     LEFT JOIN rubik_ranked_progress AS rubik ON rubik.session_id = s.session_id
+     WHERE s.user_id = CAST(? AS UNSIGNED) AND g.code IN ('sudoku','puzzle','caro','rubik')
        AND gs.status = 'completed' ${game === null ? '' : 'AND g.code = ?'}
      ORDER BY gs.finished_at DESC, s.session_id DESC
      LIMIT ${scorePageSize + 1} OFFSET ?`,
@@ -114,7 +116,7 @@ export async function scoreHistory(pool: Pool, userId: string, game: ScoreGame |
             COALESCE(SUM(r.outcome = 'win'), 0) AS wins
      FROM games AS g LEFT JOIN scores AS s ON s.game_id = g.id AND s.user_id = CAST(? AS UNSIGNED)
      LEFT JOIN ranked_game_progress AS r ON r.session_id = s.session_id
-     WHERE g.code IN ('sudoku','puzzle','caro')
+     WHERE g.code IN ('sudoku','puzzle','caro','rubik')
      GROUP BY g.id, g.code ORDER BY g.id`,
     [userId],
   );

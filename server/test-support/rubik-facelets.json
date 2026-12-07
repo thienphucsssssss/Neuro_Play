@@ -1,0 +1,14 @@
+[
+  {
+    "moves": ["R"],
+    "facelets": "UUFUUFUUFRRRRRRRRRFFDFFDFFDDDBDDBDDBLLLLLLLLLUBBUBBUBB"
+  },
+  {
+    "moves": ["U2", "R", "F2", "D", "L2", "B"],
+    "facelets": "LLBDUFFDDLRULRBDBBLFFBFFFLRUDFUDUBRRBBUULLDRRRUURBFDDL"
+  },
+  {
+    "moves": ["B2", "R2", "D2", "L2", "U2", "F2"],
+    "facelets": "UUDDUUUUDRRLRRRRLLBBBBFBFBFUDDUDDUDDLRRLLLLLRBFBFBFFFF"
+  }
+]

@@ -16,6 +16,8 @@ import 'core/rewards_api.dart';
 import 'core/rewards_panel.dart';
 import 'games/ranked/ranked_screen.dart';
 import 'games/rubik/cube_entry_screen.dart';
+import 'games/rubik/cube_ranked_api.dart';
+import 'games/rubik/cube_ranked_screen.dart';
 import 'games/rubik/cube_solve_api.dart';
 import 'matches/match_api.dart';
 import 'matches/match_controller.dart';
@@ -256,6 +258,13 @@ class _GameHomeState extends State<GameHome> {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => CubeEntryScreen(
+          ranked: switch (api) {
+            final CubeRankedApi ranked => CubeRankedScreen(
+              api: ranked,
+              auth: auth,
+            ),
+            _ => null,
+          },
           solve: (cube) =>
               auth.requestWithSession((token) => api.solveCube(token, cube)),
         ),

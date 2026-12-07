@@ -3,18 +3,25 @@ import '../games/caro/caro_board.dart';
 enum ScoreGame {
   sudoku('Sudoku'),
   puzzle('Xếp hình'),
-  caro('Cờ Caro');
+  caro('Cờ Caro'),
+  rubik('Rubik');
 
   const ScoreGame(this.label);
   final String label;
 
-  List<ScoreDifficulty> get difficulties => this == puzzle
-      ? const [ScoreDifficulty.easy, ScoreDifficulty.hard]
-      : ScoreDifficulty.values;
+  List<ScoreDifficulty> get difficulties => switch (this) {
+    puzzle => const [ScoreDifficulty.easy, ScoreDifficulty.hard],
+    rubik => const [ScoreDifficulty.medium],
+    _ => ScoreDifficulty.values,
+  };
 
-  String difficultyLabel(ScoreDifficulty difficulty) => this == puzzle
-      ? (difficulty == ScoreDifficulty.easy ? '3 × 3' : '4 × 4')
-      : difficulty.label;
+  bool get usesSize => this == puzzle || this == rubik;
+
+  String difficultyLabel(ScoreDifficulty difficulty) => switch (this) {
+    puzzle => difficulty == ScoreDifficulty.easy ? '3 × 3' : '4 × 4',
+    rubik => '3 × 3',
+    _ => difficulty.label,
+  };
 }
 
 enum ScoreDifficulty {

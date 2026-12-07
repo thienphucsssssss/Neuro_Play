@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto';
 
 export type RankedGame = 'puzzle' | 'caro';
-export type ScoreGame = RankedGame | 'sudoku';
+export type ScoreGame = RankedGame | 'sudoku' | 'rubik';
 export type Difficulty = 'easy' | 'medium' | 'hard';
 export type RankedOutcome = 'solved' | 'win' | 'draw' | 'loss';
 
@@ -10,7 +10,7 @@ export function isDifficulty(value: unknown): value is Difficulty {
 }
 
 export function isScoreGame(value: unknown): value is ScoreGame {
-  return value === 'sudoku' || value === 'puzzle' || value === 'caro';
+  return value === 'sudoku' || value === 'puzzle' || value === 'caro' || value === 'rubik';
 }
 
 export function isSessionId(value: unknown): value is string {

@@ -24,6 +24,7 @@ class CubeRenderController extends ChangeNotifier {
   String? _error;
   ({int id, CubeState target, Completer<bool> result})? _pending;
 
+  String get confirmedFacelets => _confirmed.facelets;
   bool get isReady => _ready && _error == null;
   bool get isIdle => isReady && _pending == null;
   String? get error => _error;

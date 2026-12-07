@@ -43,7 +43,7 @@ export function createApp(auth?: AuthOptions) {
     app.use('/api/games/sudoku', createSudokuRouter(auth.pool, authenticate, undefined, auth.coach));
     app.use('/api/games/puzzle', createRankedRouter(auth.pool, authenticate, 'puzzle'));
     app.use('/api/games/caro', createRankedRouter(auth.pool, authenticate, 'caro'));
-    if (auth.solveCube) app.use('/api/games/rubik', createRubikRouter(authenticate, auth.solveCube));
+    if (auth.solveCube) app.use('/api/games/rubik', createRubikRouter(authenticate, auth.solveCube, auth.pool));
     if (auth.matches) app.use('/api/matches', createMatchesRouter(auth.matches, authenticate));
     if (auth.chat) app.use('/api/chat', createChatRouter(auth.chat, authenticate));
     app.use('/api', createScoresRouter(auth.pool, authenticate));
