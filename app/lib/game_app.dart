@@ -5,6 +5,10 @@ import 'package:provider/provider.dart';
 
 import 'auth/auth_controller.dart';
 import 'auth/auth_screens.dart';
+import 'badges/badge_collection_screen.dart';
+import 'badges/badge_controller.dart';
+import 'badges/badge_detail_screen.dart';
+import 'badges/badge_models.dart';
 import 'core/neuro_theme.dart';
 import 'game_home.dart';
 import 'sudoku/sudoku_api.dart';
@@ -78,6 +82,12 @@ class _AuthGate extends StatelessWidget {
                         onPressed: auth.restore,
                         child: const Text('Thử lại'),
                       ),
+                      if (auth.cachedSessionUserId case final cachedUser?)
+                        _CachedBadgeAccess(
+                          key: ValueKey(cachedUser),
+                          userId: cachedUser,
+                          auth: auth,
+                        ),
                     ],
                   ),
           ),
@@ -85,6 +95,62 @@ class _AuthGate extends StatelessWidget {
       ),
     };
   }
+}
+
+class _CachedBadgeAccess extends StatefulWidget {
+  const _CachedBadgeAccess({
+    required this.userId,
+    required this.auth,
+    super.key,
+  });
+
+  final String userId;
+  final AuthController auth;
+
+  @override
+  State<_CachedBadgeAccess> createState() => _CachedBadgeAccessState();
+}
+
+class _CachedBadgeAccessState extends State<_CachedBadgeAccess> {
+  late final _cached = readBadgeCache(widget.userId);
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<BadgeSnapshot?>(
+    future: _cached,
+    builder: (context, result) {
+      final snapshot = result.data;
+      if (snapshot == null) return const SizedBox.shrink();
+      final auth = widget.auth;
+      return TextButton(
+        onPressed: () => Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (routeContext) => BadgeCollectionScreen(
+              snapshot: snapshot,
+              isOffline: true,
+              onRefresh: () async {
+                await auth.restore();
+                if (routeContext.mounted && auth.phase != AuthPhase.retry) {
+                  Navigator.of(routeContext).pop();
+                }
+              },
+              onBadgeTap: (badge) => Navigator.of(routeContext).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => BadgeDetailScreen(
+                    badge: badge,
+                    progress: snapshot.progressFor(badge.id),
+                    readOnly: true,
+                    onPlay: () {},
+                    onShare: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        child: const Text('Xem huy hiệu ngoại tuyến'),
+      );
+    },
+  );
 }
 
 class _SignedInNavigator extends StatefulWidget {

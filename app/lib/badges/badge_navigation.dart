@@ -25,8 +25,9 @@ Future<String?> openBadgeCollection(
         onRefresh: controller.refresh,
         onBadgeTap: (badge) async {
           final target = await openBadgeDetail(context, controller, badge);
-          if (target != null && context.mounted)
+          if (target != null && context.mounted) {
             Navigator.of(context).pop(target);
+          }
         },
       ),
     ),
@@ -36,8 +37,9 @@ Future<String?> openBadgeCollection(
 Future<String?> openBadgeDetail(
   BuildContext context,
   BadgeController controller,
-  BadgeDefinition badge,
-) => Navigator.of(context).push<String>(
+  BadgeDefinition badge, {
+  String backLabel = 'Tất cả huy hiệu',
+}) => Navigator.of(context).push<String>(
   MaterialPageRoute(
     builder: (context) => ListenableBuilder(
       listenable: controller,
@@ -46,6 +48,7 @@ Future<String?> openBadgeDetail(
         return BadgeDetailScreen(
           badge: badge,
           progress: progress,
+          backLabel: backLabel,
           onPlay: () => Navigator.of(context).pop(badge.ctaTarget),
           onShare: () {
             if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {

@@ -1,5 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:game_tri_tue/auth/auth_controller.dart';
+import 'package:game_tri_tue/auth/auth_models.dart';
 import 'package:game_tri_tue/badges/badge_controller.dart';
 import 'package:game_tri_tue/badges/badge_models.dart';
 
@@ -7,6 +11,41 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+
+  test(
+    'cold offline cache requires a current locally stored refresh identity',
+    () async {
+      String storedToken(String audience, int secondsFromNow) {
+        final expiry = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        final payload = base64Url.encode(
+          utf8.encode(
+            jsonEncode({
+              'aud': audience,
+              'sub': '42',
+              'exp': expiry + secondsFromNow,
+            }),
+          ),
+        );
+        return 'header.$payload.signature';
+      }
+
+      for (final (audience, lifetime, expected) in [
+        ('neuro-play:refresh', 120, '42'),
+        ('neuro-play:refresh', -120, null),
+        ('neuro-play:access', 120, null),
+      ]) {
+        final auth = AuthController(
+          api: _OfflineAuth(),
+          tokenStore: _StoredRefresh(storedToken(audience, lifetime)),
+        );
+        await auth.restore();
+        expect(auth.phase, AuthPhase.retry);
+        expect(auth.cachedSessionUserId, expected);
+        expect(auth.user, isNull);
+        auth.dispose();
+      }
+    },
+  );
 
   test('Back keeps XP pending until the account opens again', () async {
     final api = _BadgeFixture();
@@ -55,6 +94,42 @@ void main() {
     expect(reopened.isOffline, isFalse);
     reopened.dispose();
   });
+
+  test(
+    'an explicit offline claim retries the same event after reopening',
+    () async {
+      final api = _BadgeFixture();
+      final first = _controller(api, 'first');
+      await first.refresh();
+      api.offline = true;
+      expect(await first.claim('event-1'), isFalse);
+      first.dispose();
+
+      api.offline = false;
+      final reopened = _controller(api, 'first');
+      await reopened.refresh();
+      expect(api.claims, 1);
+      expect(reopened.badgeXp, 140);
+      expect(reopened.nextAward, isNull);
+      reopened.dispose();
+    },
+  );
+}
+
+class _OfflineAuth extends Fake implements AuthApi {
+  @override
+  Future<AuthTokens> refresh(String refreshToken) async {
+    throw const AuthRequestException('Mất kết nối');
+  }
+}
+
+class _StoredRefresh extends Fake implements RefreshTokenStore {
+  _StoredRefresh(this.token);
+
+  final String token;
+
+  @override
+  Future<String?> read() async => token;
 }
 
 BadgeController _controller(_BadgeFixture api, String id) => BadgeController(

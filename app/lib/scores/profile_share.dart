@@ -13,8 +13,9 @@ import 'score_widgets.dart';
 Future<void> shareCapturedCard(GlobalKey preview) async {
   await WidgetsBinding.instance.endOfFrame;
   final boundary = preview.currentContext?.findRenderObject();
-  if (boundary is! RenderRepaintBoundary)
+  if (boundary is! RenderRepaintBoundary) {
     throw StateError('Preview unavailable');
+  }
   final picture = await boundary.toImage(pixelRatio: 2);
   try {
     final png = await picture.toByteData(format: ui.ImageByteFormat.png);

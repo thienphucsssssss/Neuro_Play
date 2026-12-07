@@ -86,8 +86,9 @@ class _GameHomeState extends State<GameHome> {
         userId: userId,
         api: api,
         authorize: <T>(request) async {
-          if (auth.user?.id != userId)
+          if (auth.user?.id != userId) {
             throw StateError('Badge session changed');
+          }
           return auth.requestWithSession(request);
         },
       );
@@ -234,7 +235,10 @@ class _GameHomeState extends State<GameHome> {
       _destination = index;
       _visited.add(index);
     });
-    if (index == 0) _scheduleBadgePresentation();
+    if (index == 0) {
+      if (_badges case final badges?) unawaited(badges.refresh());
+      _scheduleBadgePresentation();
+    }
   }
 
   void _refreshHomeProgress() {
@@ -246,8 +250,9 @@ class _GameHomeState extends State<GameHome> {
   }
 
   void _scheduleBadgePresentation() {
-    if (!mounted || _badgePresentationOpen || _badgePresentationScheduled)
+    if (!mounted || _badgePresentationOpen || _badgePresentationScheduled) {
       return;
+    }
     _badgePresentationScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _badgePresentationScheduled = false;
@@ -261,8 +266,9 @@ class _GameHomeState extends State<GameHome> {
     if (badges == null ||
         _destination != 0 ||
         _badgePresentationOpen ||
-        ModalRoute.of(context)?.isCurrent != true)
+        ModalRoute.of(context)?.isCurrent != true) {
       return;
+    }
     final backfill = badges.takeBackfillNotice();
     if (backfill != null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -287,7 +293,12 @@ class _GameHomeState extends State<GameHome> {
             onClaim: () => badges.claim(award.eventId),
             onDefer: () => badges.defer(award.eventId),
             onViewBadge: () async {
-              playTarget = await openBadgeDetail(routeContext, badges, badge);
+              playTarget = await openBadgeDetail(
+                routeContext,
+                badges,
+                badge,
+                backLabel: 'Lên cấp huy hiệu',
+              );
               if (playTarget != null && routeContext.mounted) {
                 await badges.defer(award.eventId);
                 if (routeContext.mounted) Navigator.of(routeContext).pop();
@@ -315,11 +326,13 @@ class _GameHomeState extends State<GameHome> {
       case 'caro':
         await _openGame(ScoreGame.caro);
       case 'missions':
-        if (_dailyProgress case final progress?)
+        if (_dailyProgress case final progress?) {
           await _openDailyMissions(progress);
+        }
       case 'checkIn':
-        if (_rewards case final rewards?)
+        if (_rewards case final rewards?) {
           await showRewardsSheet(context, rewards);
+        }
       case 'leaderboard':
         _navigate(1);
       case 'friends' || 'weeklyGoal':

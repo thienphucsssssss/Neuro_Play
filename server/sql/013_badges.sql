@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS badge_presentations (
   unlocked_at TIMESTAMP(3) NOT NULL,
   badge_xp_after_claim SMALLINT UNSIGNED NULL,
   CONSTRAINT badge_presentation_tiers CHECK (tier BETWEEN 1 AND 3 AND tier > previous_tier),
-  UNIQUE KEY badge_source (user_id, badge_id, source_key),
+  UNIQUE KEY badge_source (user_id, badge_id, source_key, tier),
   KEY badge_user_presentations (user_id, state, unlocked_at, event_id),
   FOREIGN KEY (user_id, badge_id) REFERENCES badge_progress(user_id, badge_id) ON DELETE CASCADE
 ) ENGINE=InnoDB;

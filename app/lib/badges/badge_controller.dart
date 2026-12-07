@@ -21,15 +21,28 @@ typedef BadgeAuthorize = Future<T> Function<T>(
   Future<T> Function(String) request,
 );
 
+String _cacheKey(String userId) => 'neuro_play_badges_v1_$userId';
+
+Future<BadgeSnapshot?> readBadgeCache(String userId) async {
+  try {
+    final raw = await const FlutterSecureStorage().read(key: _cacheKey(userId));
+    if (raw == null) return null;
+    if (jsonDecode(raw) case {'snapshot': final Map<String, dynamic> cached}) {
+      return BadgeSnapshot.fromJson(cached);
+    }
+  } catch (_) {
+    // A damaged or missing cache cannot be used without a live session.
+  }
+  return null;
+}
+
 class BadgeController extends ChangeNotifier {
   BadgeController({
     required this.userId,
-    required BadgeApi api,
-    required BadgeAuthorize authorize,
-    FlutterSecureStorage storage = const FlutterSecureStorage(),
-  }) : _api = api,
-       _authorize = authorize,
-       _storage = storage;
+    required this._api,
+    required this._authorize,
+    this._storage = const FlutterSecureStorage(),
+  });
 
   final String userId;
   final BadgeApi _api;
@@ -53,7 +66,7 @@ class BadgeController extends ChangeNotifier {
   bool isLoading = false;
   bool isOffline = false;
 
-  String get _key => 'neuro_play_badges_v1_$userId';
+  String get _key => _cacheKey(userId);
 
   int get badgeXp => math.max(_confirmedXp, snapshot?.badgeXp ?? 0);
   String? get equippedFrameId =>
@@ -65,8 +78,9 @@ class BadgeController extends ChangeNotifier {
       if (award.state == 'pending' &&
           !_deferredHere.contains(award.eventId) &&
           !_recover.contains(award.eventId) &&
-          !_completedHere.contains(award.eventId))
+          !_completedHere.contains(award.eventId)) {
         return award;
+      }
     }
     return null;
   }
@@ -159,6 +173,9 @@ class BadgeController extends ChangeNotifier {
   Future<bool> claim(String id) async {
     if (_disposed || !_claiming.add(id)) return false;
     try {
+      _recover.add(id);
+      await _persist();
+      if (_disposed) return false;
       final xp = await _authorize((token) => _api.claimBadge(token, id));
       if (_disposed) return false;
       _confirmedXp = math.max(_confirmedXp, xp);
@@ -176,6 +193,7 @@ class BadgeController extends ChangeNotifier {
 
   Future<void> defer(String id) async {
     if (_disposed || !_deferredHere.add(id)) return;
+    _recover.remove(id);
     await _persist();
     if (_disposed) return;
     try {
@@ -189,8 +207,9 @@ class BadgeController extends ChangeNotifier {
 
   BadgeBackfillNotice? takeBackfillNotice() {
     final notice = snapshot?.backfillNotice;
-    if (isOffline || notice == null || !_shownBackfills.add(notice.eventId))
+    if (isOffline || notice == null || !_shownBackfills.add(notice.eventId)) {
       return null;
+    }
     return notice;
   }
 

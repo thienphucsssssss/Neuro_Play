@@ -387,7 +387,9 @@ class _ProfilePaneState extends State<ProfilePane> {
   Future<void> _showBadgeDetail(
     BadgeController badges,
     BadgeDefinition badge,
-  ) async => _badgeTarget(await openBadgeDetail(context, badges, badge));
+  ) async => _badgeTarget(
+    await openBadgeDetail(context, badges, badge, backLabel: 'Hồ sơ'),
+  );
 
   void _openHistory() {
     Navigator.of(context).push<void>(

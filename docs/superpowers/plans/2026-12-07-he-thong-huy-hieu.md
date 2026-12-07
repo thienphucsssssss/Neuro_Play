@@ -8,6 +8,8 @@
 
 **Nền triển khai** · Flutter Android, Dart, Node.js/TypeScript, MySQL. `develop` đang ở `b7c5953`. Ghép sau khi Hồ sơ đợt 2 và migration `012` có mặt trên nhánh nền chung, vì huy hiệu dùng mục tiêu tuần, ảnh đại diện, chia sẻ và đồng bộ hồ sơ của đợt đó.
 
+**Mẫu UI đã chọn** · Mẫu 1 cho khối Huy hiệu trong Hồ sơ và mẫu 2 cho bộ sưu tập huy hiệu.
+
 **Đặc tả** · [Neuro Play Đặc tả hệ thống huy hiệu v2.0](<C:/Users/starg/Downloads/Neuro Play Đặc tả hệ thống huy hiệu.md>). Dùng danh mục mục 3, token mục 4, luồng mục 5–8 và tiêu chí nghiệm thu mục 9–10. Mẫu Claude Artifact chưa mở được trong phiên này. Các đoạn chỉ dẫn nền tảng trong tệp đã được người dùng xác nhận là phần thừa.
 
 ## Quyết định đưa vào plan
@@ -24,7 +26,7 @@
 
 | Mục đặc tả | Dữ liệu và quy tắc triển khai | Đợt |
 | --- | --- | --- |
-| #1 `never_tired`, #3 `comeback`, #6 `sunrise`, #10 `point_collector`, #12 `all_rounder` | `scores` và `game_sessions` đã hoàn tất. Dùng ID ván để chống đếm trùng, thời gian chơi và điểm đã lưu, ngày Việt Nam phân biệt. #12 đếm mã trò có ít nhất 10 ván đủ điều kiện. | 1 |
+| #1 `never_tired`, #3 `comeback`, #6 `sunrise`, #10 `point_collector`, #12 `all_rounder` | `scores`, `game_sessions` và kết quả đối kháng đã xác nhận. Dùng ID ván để chống đếm trùng, thời gian chơi và điểm đã lưu, ngày Việt Nam phân biệt. #12 đếm mã trò có ít nhất 10 ván đủ điều kiện. | 1 |
 | #2 `enduring_flame`, #4 `quest_warrior` | `reward_events` lấy chuỗi dài nhất của `checkin:%`, đếm biên nhận nhiệm vụ sudoku/ranked. Rương tổng không tính là một nhiệm vụ. | 1 |
 | #5 `weekly_goal` | Lưu biên nhận mỗi tuần bắt đầu từ khi có mục tiêu lịch sử. Dùng mục tiêu có hiệu lực lúc chốt, cộng một lần khi số ván đủ. Tuần không có mục tiêu hoặc thiếu lịch sử không đánh giá lại theo mục tiêu hiện tại. | 2 |
 | #7 `lightning`, #11 `summit` | Cần cấu hình chuẩn tốc độ và định nghĩa khó nhất theo chế độ có dữ liệu hợp lệ. Không dùng `medium` của Rubik làm độ khó cao nhất mặc định. | 2 |
@@ -117,4 +119,4 @@ Ba sub-agent đã khảo sát dữ liệu, UI và lựa chọn kiểm thử đ�
 - **Mẫu 1 · Duolingo Achievements**. Tham khảo vị trí bộ sưu tập trong Hồ sơ và cách tạo điểm nhấn cho mốc mới. [Ảnh Hồ sơ trước và sau](https://storage.ghost.io/c/7a/33/7a33d0f4-927d-4fe8-a6bf-96131b5e76d4/content/images/2023/12/before-after.png) · [Bài giới thiệu](https://blog.duolingo.com/achievement-badges/)
 - **Mẫu 2 · PlayStation Trophies**. Tham khảo cách người chơi nhận biết cấp gắn với từng thành tích trong danh sách. [Ảnh trong hướng dẫn chính thức](https://www.playstation.com/en-us/support/games/trophies-ps-games-pc/)
 
-Biểu tượng, tên gọi, màu và bố cục cuối cùng lấy từ đặc tả Neuro Play. Hai mẫu là tham chiếu cho phân cấp và cách trình bày, bản làm UI bắt đầu sau khi người dùng xem plan.
+Biểu tượng, tên gọi, màu và bố cục cuối cùng lấy từ đặc tả Neuro Play. Hai mẫu bổ sung tham chiếu cho phân cấp và cách trình bày.
