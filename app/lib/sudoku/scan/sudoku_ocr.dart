@@ -98,7 +98,7 @@ Future<SudokuScan> recognizeSudoku(SudokuPhoto photo, Rect crop) async {
     );
   }
   final temp = await Directory.systemTemp.createTemp('neuro-sudoku-');
-  final recognizer = TextRecognizer();
+  final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
   try {
     final file = await File('${temp.path}${Platform.pathSeparator}grid.png')
         .writeAsBytes(png);
