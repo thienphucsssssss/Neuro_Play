@@ -57,6 +57,7 @@ SOURCE server/sql/005_realtime_matches.sql;
 SOURCE server/sql/006_direct_chat.sql;
 SOURCE server/sql/007_reward_events.sql;
 SOURCE server/sql/008_caro_turns.sql;
+SOURCE server/sql/009_rubik_ranked.sql;
 ```
 
 Lệnh `SOURCE` dùng đường dẫn tương đối với thư mục mở MySQL client. Tạo tài khoản ứng dụng với quyền `SELECT`, `INSERT`, `UPDATE`, `DELETE` trên database này. Sao chép `server/.env.example` thành `server/.env` nếu chưa có file cấu hình, rồi điền host, cổng và thông tin tài khoản. Kiểm tra kết nối và dữ liệu mẫu bằng `npm.cmd run db:check` trong `server/`.
@@ -66,6 +67,8 @@ Nếu nâng từ Tuần 8, nạp `005_realtime_matches.sql` bằng tài khoản 
 Khi nâng từ Tuần 9, nạp `006_direct_chat.sql` để tạo bảng hộp thư và tin nhắn.
 
 Khi cập nhật bản có điểm danh, nạp `007_reward_events.sql` bằng tài khoản quản trị trước khi khởi động máy chủ.
+
+Khi cập nhật bản Rubik Xếp hạng, nạp `009_rubik_ranked.sql` trước khi khởi động máy chủ.
 
 Khi cập nhật bản xem lại Caro, nạp `008_caro_turns.sql` trước khi khởi động máy chủ. Các ván Caro xếp hạng có đủ lịch sử nước đi sẽ mở được từ **Hồ sơ → Lịch sử điểm**.
 

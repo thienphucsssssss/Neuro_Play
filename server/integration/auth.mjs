@@ -48,7 +48,7 @@ let fixtureNumber = 0;
 let schemaReady = false;
 
 before(async () => {
-  for (const file of ['001_initial.sql', '002_auth_sessions.sql', '003_sudoku_progress.sql', '004_ranked_games.sql', '007_reward_events.sql', '008_caro_turns.sql']) {
+  for (const file of ['001_initial.sql', '002_auth_sessions.sql', '003_sudoku_progress.sql', '004_ranked_games.sql', '007_reward_events.sql', '008_caro_turns.sql', '009_rubik_ranked.sql']) {
     const sql = await readFile(new URL(`../sql/${file}`, import.meta.url), 'utf8');
     await pool.query(sql);
   }
@@ -157,6 +157,55 @@ async function login(api, body, identifier = body.username) {
   assert.equal(typeof tokens.refreshToken, 'string');
   return tokens;
 }
+
+test('ranked Rubik records one score, charges one hint per position and lists the result', async (context) => {
+  let suggested;
+  const solveCube = async () => ({ moves: [suggested], durationMs: 0 });
+  const { auth, request } = await startApi(context, createApp({ pool, jwtSecrets, solveCube }));
+  const account = credentials();
+  const user = await register(auth, account);
+  const { accessToken } = await login(auth, account);
+  const other = credentials();
+  await register(auth, other);
+  const otherToken = (await login(auth, other)).accessToken;
+  const root = '/api/games/rubik/ranked';
+  assert.equal((await request(root + '/new', { body: {} })).status, 401);
+  const created = await request(root + '/new', { body: {}, accessToken });
+  assert.equal(created.status, 201);
+  const initial = await created.json();
+  const route = root + '/' + initial.sessionId;
+  assert.equal((await request(route, { accessToken: otherToken })).status, 404);
+  assert.equal((await request(route + '/move', { body: { moveNo: 2, move: 'U' }, accessToken })).status, 409);
+
+  const [[{ seed }]] = await pool.execute('SELECT seed FROM game_sessions WHERE id = ?', [initial.sessionId]);
+  const solution = seed.split(' ').reverse().map(move => move.endsWith('2')
+    ? move : move.endsWith("'") ? move[0] : move + "'");
+  [suggested] = solution;
+  const hints = await Promise.all([1, 2].map(async () =>
+    (await request(route + '/hint', { body: { moveNo: 0 }, accessToken })).json()));
+  assert.ok(hints.every(hint => hint.hintsUsed === 1 && hint.hintMove === suggested));
+
+  let state = initial;
+  for (const move of solution) {
+    if (state.result) break;
+    const body = { moveNo: state.moveNo + 1, move };
+    const responses = await Promise.all([1, 2].map(() => request(route + '/move', { body, accessToken })));
+    assert.ok(responses.every(response => response.status === 200));
+    state = await responses[0].json();
+    assert.deepEqual((await responses[1].json()).result, state.result);
+  }
+  assert.ok(state.result);
+  const { score, durationSec, moveCount, hintsUsed } = state.result;
+  assert.equal(hintsUsed, 1);
+  assert.equal(score, Math.max(0, 1000 - durationSec - 5 * moveCount - 40));
+  const [rows] = await pool.execute('SELECT score, duration_sec AS durationSec FROM scores WHERE session_id = ? AND user_id = ?',
+    [initial.sessionId, user.id]);
+  assert.deepEqual(rows, [{ score, durationSec }]);
+  const history = await (await request('/api/scores/me?game=rubik', { accessToken })).json();
+  assert.equal(history.entries[0].moveCount, moveCount);
+  const ranking = await (await request('/api/leaderboard?game=rubik&difficulty=medium&period=week', { accessToken })).json();
+  assert.equal(ranking.me.score, score);
+});
 
 test('Rubik endpoint uses live JWT sessions and returns no moves for a solved cube', async (context) => {
   const cube = createRubikSolver();

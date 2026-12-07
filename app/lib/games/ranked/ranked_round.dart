@@ -65,7 +65,10 @@ final class RankedRound extends ChangeNotifier {
         _sending) {
       return;
     }
-    if (!game.difficulties.contains(level) || game == ScoreGame.sudoku) return;
+    if ((game != ScoreGame.puzzle && game != ScoreGame.caro) ||
+        !game.difficulties.contains(level)) {
+      return;
+    }
     difficulty = level;
     phase = RankedPhase.loading;
     outcome = null;

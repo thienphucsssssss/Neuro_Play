@@ -221,6 +221,7 @@ class _HistoryRow extends StatelessWidget {
     final detail = switch (entry.game) {
       ScoreGame.sudoku => '${entry.mistakes} lỗi',
       ScoreGame.puzzle => '${entry.moveCount ?? 0} bước',
+      ScoreGame.rubik => '${entry.moveCount ?? 0} nước',
       ScoreGame.caro => '${entry.outcome.label} · ${entry.moveCount ?? 0} nước',
     };
     return ListTile(

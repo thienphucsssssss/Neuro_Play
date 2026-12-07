@@ -101,9 +101,7 @@ class _LeaderboardPaneState extends State<LeaderboardPane> {
                   onChanged: (value) => _choose(game: value),
                 ),
                 ScoreFilterField(
-                  label: _filter.game == ScoreGame.puzzle
-                      ? 'Kích thước'
-                      : 'Độ khó',
+                  label: _filter.game.usesSize ? 'Kích thước' : 'Độ khó',
                   value: _filter.difficulty,
                   options: _filter.game.difficulties,
                   title: _filter.game.difficultyLabel,

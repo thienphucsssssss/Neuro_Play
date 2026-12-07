@@ -4,6 +4,7 @@ import '../auth/auth_models.dart';
 import '../chat/chat_api.dart';
 import '../chat/chat_socket.dart';
 import '../games/rubik/cube.dart';
+import '../games/rubik/cube_ranked_api.dart';
 import '../games/rubik/cube_solve_api.dart';
 import '../matches/match_api.dart';
 import '../matches/match_socket.dart';
@@ -25,6 +26,7 @@ class ApiClient
         CompetitionApi,
         CaroReplayApi,
         CubeSolveApi,
+        CubeRankedApi,
         MatchApi,
         EloLeaderboardApi,
         ChatApi {
@@ -215,6 +217,43 @@ class ApiClient
     }
   }
 
+  static const _cubeRankedPath = '/api/games/rubik/ranked';
+
+  @override
+  Future<CubeRankedRound> startCube(String token) => _authorizedJson(
+    '$_cubeRankedPath/new',
+    token,
+    CubeRankedRound.fromJson,
+    body: const {},
+  );
+
+  @override
+  Future<CubeRankedRound> readCube(String token, String id) =>
+      _authorizedJson('$_cubeRankedPath/$id', token, CubeRankedRound.fromJson);
+
+  @override
+  Future<CubeRankedRound> turnCube(
+    String token,
+    String id,
+    int moveNo,
+    CubeMove move,
+  ) => _authorizedJson(
+    '$_cubeRankedPath/$id/move',
+    token,
+    CubeRankedRound.fromJson,
+    body: {'moveNo': moveNo, 'move': move.toString()},
+  );
+
+  @override
+  Future<CubeRankedRound> hintCube(String token, String id, int moveNo) =>
+      _authorizedJson(
+        '$_cubeRankedPath/$id/hint',
+        token,
+        CubeRankedRound.fromJson,
+        body: {'moveNo': moveNo},
+        receiveTimeout: const Duration(seconds: 12),
+      );
+
   @override
   Future<List<CubeMove>> solveCube(String accessToken, CubeState cube) =>
       _request(() async {
@@ -340,6 +379,7 @@ class ApiClient
     Map<String, Object>? body,
     Map<String, Object>? query,
     CancelToken? cancel,
+    Duration? receiveTimeout,
   }) => _request(() async {
     final response = await _http.request<Map<String, dynamic>>(
       path,
@@ -348,6 +388,7 @@ class ApiClient
       cancelToken: cancel,
       options: Options(
         method: body == null ? 'GET' : 'POST',
+        receiveTimeout: receiveTimeout,
         headers: {'Authorization': 'Bearer $token'},
       ),
     );

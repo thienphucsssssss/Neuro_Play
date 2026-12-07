@@ -7,14 +7,16 @@ import 'color_scan.dart';
 import 'cube.dart';
 import 'cube_labels.dart';
 import 'cube_practice_screen.dart';
+import 'cube_ranked_screen.dart';
 import 'cube_solution_screen.dart';
 import 'cube_solve_api.dart';
 import 'scan_screen.dart';
 
 class CubeEntryScreen extends StatelessWidget {
-  const CubeEntryScreen({required this.solve, super.key});
+  const CubeEntryScreen({required this.solve, this.ranked, super.key});
 
   final RequestCubeSolution solve;
+  final CubeRankedScreen? ranked;
 
   void _review(BuildContext context, {List<List<Rgb>>? photos}) {
     Navigator.of(context).push(
@@ -32,7 +34,15 @@ class CubeEntryScreen extends StatelessWidget {
       const Text(
         'Quét đủ sáu mặt hoặc nhập màu bằng tay để xem từng bước giải trong không gian 3D.',
       ),
-      FilledButton(
+      if (ranked case final screen?)
+        FilledButton.icon(
+          onPressed: () =>
+              Navigator.of(context)
+                  .push(MaterialPageRoute<void>(builder: (_) => screen)),
+          icon: const Icon(Icons.emoji_events_outlined),
+          label: const Text('Xếp hạng 3×3'),
+        ),
+      OutlinedButton(
         onPressed: () => Navigator.of(context).push(
           MaterialPageRoute<void>(
             builder: (_) => CubePracticeScreen(solve: solve),
