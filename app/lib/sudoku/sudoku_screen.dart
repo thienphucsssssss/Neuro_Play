@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../auth/auth_controller.dart';
 import '../auth/auth_models.dart';
+import '../badges/badge_controller.dart';
 import '../core/daily_progress.dart';
 import '../core/neuro_theme.dart';
 import '../core/practice_progress.dart';
@@ -30,6 +31,7 @@ class SudokuScreen extends StatefulWidget {
     this.challengeEntry,
     this.dailyProgress,
     this.rewards,
+    this.badges,
     super.key,
   });
 
@@ -40,6 +42,7 @@ class SudokuScreen extends StatefulWidget {
   final Widget? challengeEntry;
   final DailyProgressController? dailyProgress;
   final RewardsController? rewards;
+  final BadgeController? badges;
 
   @override
   State<SudokuScreen> createState() => _SudokuScreenState();
@@ -128,6 +131,7 @@ class _SudokuScreenState extends State<SudokuScreen> {
     if (widget.dailyProgress case final progress?) {
       unawaited(progress.refresh());
     }
+    if (widget.badges case final badges?) unawaited(badges.refresh());
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
@@ -344,22 +348,20 @@ class _SudokuScreenState extends State<SudokuScreen> {
     SudokuPhase.completed => _panel(
       maxWidth: 960,
       children: [
-        if (widget.dailyProgress case final progress?)
-          ListenableBuilder(
-            listenable: progress,
-            builder: (_, _) => _resultView(progress.progress?.missionXp ?? 0),
-          )
-        else
-          _resultView(0),
+        ListenableBuilder(
+          listenable: Listenable.merge([widget.dailyProgress, widget.badges]),
+          builder: (_, _) => _resultView(),
+        ),
       ],
     ),
     _ => _play(_game.board!),
   };
 
-  Widget _resultView(int missionXp) => SudokuResultView(
+  Widget _resultView() => SudokuResultView(
     result: _game.result!,
     progress: _practice,
-    missionXp: missionXp,
+    missionXp: widget.dailyProgress?.progress?.missionXp ?? 0,
+    badgeXp: widget.badges?.badgeXp ?? 0,
     completedAt: _completedAt!,
     onHome: _leave,
     onReplay: _chooseAgain,

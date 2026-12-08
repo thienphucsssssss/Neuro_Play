@@ -155,7 +155,7 @@ async function start(api, host, guest) {
   const announced = event(b, 'match:invite');
   const match = await api.invite(host, guest);
   assert.equal((await announced).id, match.id);
-  await api.accept(guest, match);
+  const waiting = await api.accept(guest, match);
   await send(a, 'join', match.id);
   await send(b, 'join', match.id);
   await send(a, 'ready', match.id);
@@ -173,7 +173,7 @@ async function start(api, host, guest) {
   const [[{ seed }]] = await pool.execute('SELECT seed FROM matches WHERE id = ?', [match.id]);
   const { solution } = generateSudoku(seed, 'easy');
   const blanks = [...left.puzzle].flatMap((value, cell) => value === '0' ? [cell] : []);
-  return { a, b, match, solution, blanks };
+  return { a, b, match, waiting, solution, blanks, left, right };
 }
 
 async function solve(socket, round, startIndex = 0) {
@@ -302,7 +302,7 @@ async function startCaro(api, host, guest) {
   assert.ok(quiet.matches.every((row) => row.id !== match.id));
   const scoped = await api.json('/api/matches?game=caro', { accessToken: guest.accessToken });
   assert.ok(scoped.matches.some((row) => row.id === match.id));
-  await api.accept(guest, match);
+  const waiting = await api.accept(guest, match);
   await send(a, 'join', match.id);
   await send(b, 'join', match.id);
   await send(a, 'ready', match.id);
@@ -315,8 +315,48 @@ async function startCaro(api, host, guest) {
   const [left, right] = await Promise.all(ready);
   assert.deepEqual([left.game, left.turn, left.moveNo, left.board], ['caro', 'host', 0, '0'.repeat(225)]);
   assert.equal(left.board, right.board);
-  return { a, b, match };
+  return { a, b, match, waiting, left, right };
 }
+
+test('Sudoku and Caro snapshots share only selected badges on HTTP and Socket.IO', async (context) => {
+  const api = await setup(context);
+  const host = await api.account();
+  const guest = await api.account();
+  await pool.execute('INSERT INTO badge_accounts (user_id, synced_at) VALUES (?, UTC_TIMESTAMP(3))', [host.id]);
+  await pool.execute(
+    'INSERT INTO badge_progress VALUES (?, ?, 5, 1), (?, ?, 180, 2), (?, ?, 120, 2)',
+    [host.id, 'comeback', host.id, 'never_tired', host.id, 'rubik_record'],
+  );
+  await pool.execute(
+    'INSERT INTO badge_showcase (user_id, slot, badge_id) VALUES (?, 1, ?), (?, 2, ?)',
+    [host.id, 'rubik_record', host.id, 'comeback'],
+  );
+  const expected = [
+    { badgeId: 'rubik_record', nameVi: 'Kỷ Lục Gia Thiên Hạ', icon: 'medal', tier: 2 },
+    { badgeId: 'comeback', nameVi: 'Thường Triều Vương Giả', icon: 'calendar-check', tier: 1 },
+  ];
+  function verify(view, isHost, tier = 2) {
+    const players = isHost ? [view.me, view.opponent] : [view.opponent, view.me];
+    assert.deepEqual(players.map(player => player.showcase), [[{ ...expected[0], tier }, expected[1]], []]);
+  }
+  for (const startMatch of [start, startCaro]) {
+    const { match, waiting, left, right } = await startMatch(api, host, guest);
+    verify(match, true);
+    assert.equal(waiting.status, 'waiting');
+    verify(waiting, false);
+    verify(left, true);
+    verify(right, false);
+    verify(await api.snapshot(guest, match), false);
+    const setTier = (tier) => pool.execute('UPDATE badge_progress SET tier = ? WHERE user_id = ? AND badge_id = ?',
+      [tier, host.id, 'rubik_record']);
+    await setTier(3);
+    const reconnected = await api.connect(guest);
+    verify(await send(reconnected, 'join', match.id), false, 3);
+    verify(await api.snapshot(host, match), true, 3);
+    await api.json(`/api/matches/${match.id}/forfeit`, { accessToken: host.accessToken, body: {} });
+    await setTier(2);
+  }
+});
 
 async function caroLedger(matchId) {
   const [rows] = await pool.execute(

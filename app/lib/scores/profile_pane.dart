@@ -1,10 +1,16 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../auth/auth_controller.dart';
 import '../auth/auth_models.dart';
+import '../badges/badge_controller.dart';
+import '../badges/badge_models.dart';
+import '../badges/badge_navigation.dart';
+import '../badges/badge_profile_section.dart';
+import '../badges/badge_showcase_editor.dart';
 import '../core/daily_progress.dart';
 import '../core/daily_progress_widgets.dart';
 import '../core/neuro_theme.dart';
@@ -12,7 +18,13 @@ import '../core/practice_progress.dart';
 import '../core/rewards_api.dart';
 import 'caro_leaderboard_api.dart';
 import 'competition_api.dart';
+import 'friends_api.dart';
+import 'friends_sheet.dart';
+import 'profile_api.dart';
+import 'profile_avatar.dart';
 import 'profile_history.dart';
+import 'profile_share.dart';
+import 'profile_week.dart';
 import 'profile_widgets.dart';
 import 'score_widgets.dart';
 
@@ -23,6 +35,8 @@ class ProfilePane extends StatefulWidget {
     this.practice,
     this.progress,
     this.rewards,
+    this.badges,
+    this.onBadgeTarget,
     this.reloadPractice,
     this.onPlay,
     super.key,
@@ -32,8 +46,10 @@ class ProfilePane extends StatefulWidget {
   final PracticeProgress? practice;
   final DailyProgressController? progress;
   final RewardsController? rewards;
+  final BadgeController? badges;
+  final Future<void> Function(String)? onBadgeTarget;
   final Future<void> Function()? reloadPractice;
-  final ValueChanged<ScoreGame>? onPlay;
+  final Future<void> Function(ScoreGame)? onPlay;
 
   @override
   State<ProfilePane> createState() => _ProfilePaneState();
@@ -43,6 +59,13 @@ class _ProfilePaneState extends State<ProfilePane> {
   static const _previewCount = 5;
   ScoreGame? _filter;
   int _request = 0;
+  int _detailsRequest = 0;
+  ProfileDetails? _details;
+  ProfilePortrait? _legacyPortrait;
+  Timer? _dayRollover;
+  bool _openingShare = false;
+  String? _detailsError;
+  late final AppLifecycleListener _lifecycle;
   List<GameScoreStats>? _stats;
   Map<ScoreGame, Future<ProfileRank>> _ranks = const {};
   late final _pager = historyPager((page) {
@@ -55,6 +78,15 @@ class _ProfilePaneState extends State<ProfilePane> {
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        if (!widget.active) return;
+        unawaited(_refreshDetails());
+        if (widget.badges case final badges?) unawaited(badges.refresh());
+      },
+    );
+    final user = context.read<AuthController>().user;
+    if (user != null) unawaited(_loadLegacy(user.id));
     if (widget.active) _refreshAfterBuild();
   }
 
@@ -72,8 +104,80 @@ class _ProfilePaneState extends State<ProfilePane> {
 
   @override
   void dispose() {
+    _dayRollover?.cancel();
+    _lifecycle.dispose();
     _pager.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadLegacy(String userId) async {
+    final legacy = await readLegacyPortrait(userId);
+    if (mounted) setState(() => _legacyPortrait = legacy);
+  }
+
+  ProfilePortrait get _portrait => switch (_details?.avatar) {
+    final CharacterPortrait selected => selected,
+    final PhotoPortrait selected => selected,
+    _ => _legacyPortrait ?? const DefaultPortrait(),
+  };
+
+  void _applyDetails(ProfileDetails details) {
+    _scheduleDayRefresh();
+    setState(() {
+      _details = details;
+      _detailsError = null;
+    });
+  }
+
+  void _scheduleDayRefresh() {
+    _dayRollover?.cancel();
+    const vietnamOffset = Duration(hours: 7);
+    final now = DateTime.now().toUtc();
+    final local = now.add(vietnamOffset);
+    final midnight = DateTime.utc(
+      local.year,
+      local.month,
+      local.day + 1,
+    ).subtract(vietnamOffset);
+    _dayRollover = Timer(midnight.difference(now), () {
+      if (!mounted || !widget.active) return;
+      setState(() {});
+      _scheduleDayRefresh();
+      unawaited(_refreshDetails());
+    });
+  }
+
+  Future<void> _refreshDetails() async {
+    final api = widget.api;
+    if (api is! ProfileApi) return;
+    final request = ++_detailsRequest;
+    final auth = context.read<AuthController>();
+    try {
+      final details = await auth.requestWithSession(
+        (api as ProfileApi).profileDetails,
+      );
+      if (mounted && request == _detailsRequest) _applyDetails(details);
+    } on Exception catch (error) {
+      if (mounted && request == _detailsRequest) {
+        setState(
+          () => _detailsError = error is AuthRequestException
+              ? error.message
+              : 'Chưa tải được tiến độ tuần.',
+        );
+      }
+    }
+  }
+
+  Future<void> _saveDetails(ProfileChanges update) async {
+    final api = widget.api as ProfileApi;
+    final request = ++_detailsRequest;
+    final auth = context.read<AuthController>();
+    final details = await auth.requestWithSession(
+      (token) => api.updateProfile(token, update),
+    );
+    if (!mounted) return;
+    if (request == _detailsRequest) _applyDetails(details);
+    if (update.displayName != null) unawaited(auth.reloadProfile());
   }
 
   Future<void> _loadHistory({
@@ -154,38 +258,146 @@ class _ProfilePaneState extends State<ProfilePane> {
     await Future.wait([
       _loadHistory(updateStats: true),
       auth.reloadProfile(),
+      _refreshDetails(),
       if (widget.reloadPractice case final reload?) reload(),
       if (widget.progress case final progress?) progress.refresh(),
       if (widget.rewards case final rewards?) rewards.refresh(),
+      if (widget.badges case final badges?) badges.refresh(),
     ]);
   }
 
   void _settings(AuthUser user) {
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => Scaffold(
-          appBar: AppBar(title: const Text('Cài đặt')),
-          body: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              Text('Tài khoản', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 12),
-              ListTile(
-                leading: const Icon(Icons.alternate_email),
-                title: const Text('Tên đăng nhập'),
-                subtitle: SelectableText('@${user.username}'),
-              ),
-              ListTile(
-                leading: const Icon(Icons.email_outlined),
-                title: const Text('Email'),
-                subtitle: SelectableText(user.email),
-              ),
-            ],
-          ),
+        builder: (_) => _ProfileSettings(
+          user: user,
+          shareEnabled: _details?.shareEnabled,
+          saveSharing: (enabled) =>
+              _saveDetails(ProfileChanges(shareEnabled: enabled)),
         ),
       ),
     );
   }
+
+  void _edit(AuthUser user, ProfileDetails details) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => EditProfileScreen(
+          user: user,
+          displayName: details.displayName,
+          portrait: _portrait,
+          onSave: _saveDetails,
+        ),
+      ),
+    );
+  }
+
+  void _goal(ProfileDetails details) {
+    unawaited(
+      showModalBottomSheet<void>(
+        context: context,
+        useSafeArea: true,
+        showDragHandle: true,
+        isScrollControlled: true,
+        builder: (_) => ProfileGoalSheet(
+          goal: details.weeklyGoal,
+          save: (goal) => _saveDetails(ProfileChanges(weeklyGoal: goal)),
+        ),
+      ),
+    );
+  }
+
+  void _friends(FriendsApi api) {
+    unawaited(
+      showModalBottomSheet<void>(
+        context: context,
+        useSafeArea: true,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (_) => FriendsSheet(
+          api: api,
+          onChanged: () {
+            if (widget.badges case final badges?) unawaited(badges.refresh());
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _share(AuthUser user, int? totalScore) async {
+    if (_openingShare) return;
+    _openingShare = true;
+    try {
+      await _refreshDetails();
+      if (!mounted) return;
+      final details = _details;
+      if (details == null || _detailsError != null || !details.shareEnabled) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              details?.shareEnabled == false
+                  ? 'Chia sẻ hồ sơ đang tắt trong Cài đặt.'
+                  : 'Chưa kiểm tra được quyền chia sẻ. Hãy thử lại.',
+            ),
+          ),
+        );
+        return;
+      }
+      await showModalBottomSheet<void>(
+        context: context,
+        useSafeArea: true,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (_) => ProfileShareSheet(
+          user: user,
+          details: details,
+          portrait: _portrait,
+          level: (widget.practice ?? const PracticeProgress.empty())
+              .experience(
+                missionXp: widget.progress?.progress?.missionXp ?? 0,
+                badgeXp: widget.badges?.badgeXp ?? 0,
+              )
+              .level,
+          streak: widget.rewards?.status?.streak,
+          totalScore: totalScore,
+        ),
+      );
+    } finally {
+      _openingShare = false;
+    }
+  }
+
+  Future<void> _play(ScoreGame game) async {
+    await widget.onPlay?.call(game);
+    if (mounted) await _refresh();
+  }
+
+  Future<void> _badgeTarget(String? target) async {
+    if (!mounted || target == null) return;
+    if (widget.api case final FriendsApi api when target == 'friends') {
+      _friends(api);
+    } else if (target == 'weeklyGoal' && _details != null) {
+      _goal(_details!);
+    } else {
+      await widget.onBadgeTarget?.call(target);
+    }
+  }
+
+  Future<void> _editBadgeShowcase(BadgeController badges) async {
+    if (badges.snapshot == null) unawaited(badges.refresh());
+    await editBadgeShowcase(context, badges);
+    if (mounted && widget.badges == badges) unawaited(badges.refresh());
+  }
+
+  Future<void> _showBadgeCollection(BadgeController badges) async =>
+      _badgeTarget(await openBadgeCollection(context, badges));
+
+  Future<void> _showBadgeDetail(
+    BadgeController badges,
+    BadgeDefinition badge,
+  ) async => _badgeTarget(
+    await openBadgeDetail(context, badges, badge, backLabel: 'Hồ sơ'),
+  );
 
   void _openHistory() {
     Navigator.of(context).push<void>(
@@ -231,9 +443,16 @@ class _ProfilePaneState extends State<ProfilePane> {
     if (user == null) return const SizedBox.shrink();
     final type = Theme.of(context).textTheme;
     return ListenableBuilder(
-      listenable: Listenable.merge([_pager, widget.progress, widget.rewards]),
+      listenable: Listenable.merge([
+        _pager,
+        widget.progress,
+        widget.rewards,
+        widget.badges,
+      ]),
       builder: (context, _) {
         final stats = _stats;
+        final details = _details;
+        final badges = widget.badges;
         final total =
             stats == null || stats.any((game) => game.totalScore == null)
             ? null
@@ -248,19 +467,63 @@ class _ProfilePaneState extends State<ProfilePane> {
           children: [
             ProfileSummary(
               user: user,
+              displayName: details?.displayName ?? user.displayName,
+              portrait: _portrait,
+              joinedAt: details?.joinedAt,
               practice: widget.practice,
               missionXp: widget.progress?.progress?.missionXp,
+              badgeXp: badges?.badgeXp ?? 0,
+              showcase: badges?.snapshot?.showcase ?? const [],
+              onEditShowcase: badges == null
+                  ? null
+                  : () => unawaited(_editBadgeShowcase(badges)),
               streak: widget.rewards?.status?.streak,
               totalScore: total,
               openSettings: () => _settings(user),
+              onEdit: details == null ? null : () => _edit(user, details),
+              onFriends: switch (widget.api) {
+                final FriendsApi friends => () => _friends(friends),
+                _ => null,
+              },
+              onShare:
+                  details?.shareEnabled == true &&
+                      !kIsWeb &&
+                      defaultTargetPlatform == TargetPlatform.android
+                  ? () => unawaited(_share(user, total))
+                  : null,
             ),
+            if (details != null)
+              ProfileWeek(details: details, onEditGoal: () => _goal(details))
+            else if (widget.api is ProfileApi && _detailsError == null)
+              const SizedBox(
+                height: 4,
+                child: LinearProgressIndicator(
+                  semanticsLabel: 'Đang tải tiến độ tuần',
+                ),
+              ),
+            if (_detailsError case final error?)
+              _ProfileError(
+                message: error,
+                hasData: details != null,
+                onRetry: _refreshDetails,
+              ),
             if (error != null)
               _ProfileError(
                 message: error,
                 hasData: stats != null,
                 onRetry: _refresh,
               ),
-            if (widget.progress case final progress?)
+            if (badges != null)
+              BadgeProfileSection(
+                snapshot: badges.snapshot,
+                isLoading: badges.isLoading,
+                isOffline: badges.isOffline,
+                onRefresh: () => unawaited(badges.refresh()),
+                onSeeAll: () => unawaited(_showBadgeCollection(badges)),
+                onBadgeTap: (badge) =>
+                    unawaited(_showBadgeDetail(badges, badge)),
+              )
+            else if (widget.progress case final progress?)
               DailyProgressSection(
                 controller: progress,
                 title: 'Huy hiệu',
@@ -269,7 +532,13 @@ class _ProfilePaneState extends State<ProfilePane> {
             if (stats == null && historyError == null) const ProfileSkeleton(),
             if (stats != null) ...[
               Text('Thống kê theo trò', style: type.titleLarge),
-              ProfileGames(stats: stats, ranks: _ranks, onPlay: widget.onPlay),
+              ProfileGames(
+                stats: stats,
+                ranks: _ranks,
+                onPlay: widget.onPlay == null
+                    ? null
+                    : (game) => unawaited(_play(game)),
+              ),
               Text('Lịch sử điểm', style: type.titleLarge),
               ProfileHistoryFilters(
                 selected: _filter,
@@ -341,6 +610,83 @@ class _ProfilePaneState extends State<ProfilePane> {
       },
     );
   }
+}
+
+class _ProfileSettings extends StatefulWidget {
+  const _ProfileSettings({
+    required this.user,
+    required this.shareEnabled,
+    required this.saveSharing,
+  });
+  final AuthUser user;
+  final bool? shareEnabled;
+  final Future<void> Function(bool) saveSharing;
+
+  @override
+  State<_ProfileSettings> createState() => _ProfileSettingsState();
+}
+
+class _ProfileSettingsState extends State<_ProfileSettings> {
+  late bool? _shareEnabled = widget.shareEnabled;
+  bool _saving = false;
+  bool _failed = false;
+
+  Future<void> _update(bool enabled) async {
+    setState(() {
+      _saving = true;
+      _failed = false;
+    });
+    try {
+      await widget.saveSharing(enabled);
+      if (mounted) setState(() => _shareEnabled = enabled);
+    } on Exception {
+      if (mounted) setState(() => _failed = true);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Cài đặt')),
+    body: ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text('Tài khoản', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 12),
+        ListTile(
+          leading: const Icon(Icons.alternate_email),
+          title: const Text('Tên đăng nhập'),
+          subtitle: SelectableText('@${widget.user.username}'),
+        ),
+        ListTile(
+          leading: const Icon(Icons.email_outlined),
+          title: const Text('Email'),
+          subtitle: SelectableText(widget.user.email),
+        ),
+        if (_shareEnabled case final enabled?) ...[
+          const Divider(),
+          Text('Quyền riêng tư', style: Theme.of(context).textTheme.titleLarge),
+          SwitchListTile(
+            value: enabled,
+            onChanged: _saving ? null : _update,
+            title: const Text('Cho phép chia sẻ hồ sơ'),
+            subtitle: const Text(
+              'Ảnh hồ sơ chỉ được tạo khi bạn chọn chia sẻ.',
+            ),
+          ),
+          if (_failed)
+            Semantics(
+              liveRegion: true,
+              child: const Text(
+                'Chưa lưu được quyền chia sẻ.',
+                style: TextStyle(color: NeuroTheme.error),
+              ),
+            ),
+        ],
+      ],
+    ),
+  );
 }
 
 class _ProfileError extends StatelessWidget {

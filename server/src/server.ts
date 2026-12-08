@@ -5,6 +5,7 @@ import { createDatabasePool } from './config/database.ts';
 import { parsePort, readJwtSecrets } from './config/env.ts';
 import { createRubikSolver } from './rubik/solver.ts';
 import { createTokens } from './auth/tokens.ts';
+import { startBadgeWorker } from './badges/worker.ts';
 import { attachMatches } from './matches/realtime.ts';
 import { MatchStore } from './matches/store.ts';
 import { ChatStore } from './chat/store.ts';
@@ -26,6 +27,7 @@ const io = new SocketServer(server, { pingInterval: 5_000, pingTimeout: 8_000, m
 const tokens = createTokens(jwtSecrets);
 server.once('close', attachMatches(io, pool, tokens, matches));
 server.once('close', attachChat(io, pool, tokens, chat));
+server.once('close', startBadgeWorker(pool));
 
 server.listen(port, host, () => {
   console.log(`API listening at http://${host}:${port}`);

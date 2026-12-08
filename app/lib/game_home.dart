@@ -5,6 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import 'auth/auth_controller.dart';
+import 'badges/badge_controller.dart';
+import 'badges/badge_level_up_screen.dart';
+import 'badges/badge_navigation.dart';
 import 'chat/chat_api.dart';
 import 'chat/chat_controller.dart';
 import 'chat/chat_inbox_screen.dart';
@@ -14,6 +17,7 @@ import 'core/home_progress.dart';
 import 'core/neuro_theme.dart';
 import 'core/practice_progress.dart';
 import 'core/rewards_api.dart';
+import 'core/rewards_panel.dart';
 import 'games/caro/duel/caro_duel_lobby.dart';
 import 'games/game_widgets.dart';
 import 'games/ranked/ranked_screen.dart';
@@ -56,6 +60,9 @@ class _GameHomeState extends State<GameHome> {
   ChatController? _chat;
   RewardsController? _rewards;
   DailyProgressController? _dailyProgress;
+  BadgeController? _badges;
+  bool _badgePresentationScheduled = false;
+  bool _badgePresentationOpen = false;
   late Future<void> _load;
   Future<ScoreHistoryPage>? _scoreHighlights;
   Future<LeaderboardPage>? _caroHighlight;
@@ -73,6 +80,23 @@ class _GameHomeState extends State<GameHome> {
   void initState() {
     super.initState();
     final auth = context.read<AuthController>();
+    if (widget.competitionApi case final BadgeApi api) {
+      final userId = auth.user!.id;
+      final badges = _badges = BadgeController(
+        userId: userId,
+        api: api,
+        authorize: <T>(request) async {
+          if (auth.user?.id != userId) {
+            throw StateError('Badge session changed');
+          }
+          return auth.requestWithSession(request);
+        },
+      );
+      badges.addListener(_scheduleBadgePresentation);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(badges.refresh());
+      });
+    }
     if (widget.competitionApi case final DailyProgressApi api) {
       final progress = _dailyProgress = DailyProgressController(
         () => auth.requestWithSession(api.dailyProgress),
@@ -130,6 +154,7 @@ class _GameHomeState extends State<GameHome> {
     _rewards?.dispose();
     _recommendationRequest?.cancel();
     _dailyProgress?.dispose();
+    _badges?.dispose();
     super.dispose();
   }
 
@@ -190,6 +215,7 @@ class _GameHomeState extends State<GameHome> {
             initialDifficulty: difficulty,
             recordPractice: _record,
             dailyProgress: _dailyProgress,
+            badges: _badges,
             challengeEntry: switch (_matches) {
               final matches? => SudokuChallengeEntry(controller: matches),
               null => null,
@@ -209,13 +235,105 @@ class _GameHomeState extends State<GameHome> {
       _destination = index;
       _visited.add(index);
     });
+    if (index == 0) {
+      if (_badges case final badges?) unawaited(badges.refresh());
+      _scheduleBadgePresentation();
+    }
   }
 
   void _refreshHomeProgress() {
     if (!mounted) return;
     if (_dailyProgress case final progress?) unawaited(progress.refresh());
     if (_rewards case final rewards?) unawaited(rewards.refresh());
+    if (_badges case final badges?) unawaited(badges.refresh());
     _refreshHighlights();
+  }
+
+  void _scheduleBadgePresentation() {
+    if (!mounted || _badgePresentationOpen || _badgePresentationScheduled) {
+      return;
+    }
+    _badgePresentationScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _badgePresentationScheduled = false;
+      if (mounted) unawaited(_presentBadge());
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _presentBadge() async {
+    final badges = _badges;
+    if (badges == null ||
+        _destination != 0 ||
+        _badgePresentationOpen ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    final backfill = badges.takeBackfillNotice();
+    if (backfill != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Bạn đã mở ${backfill.count} huy hiệu.')),
+      );
+      unawaited(badges.acknowledgeBackfill(backfill.eventId));
+    }
+    final award = badges.nextAward;
+    final badge = award == null
+        ? null
+        : badges.snapshot?.definitionFor(award.badgeId);
+    if (award == null || badge == null) return;
+    _badgePresentationOpen = true;
+    String? playTarget;
+    try {
+      final route = MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (routeContext) => BadgeLevelUpScreen(
+          badge: badge,
+          award: award,
+          onClaim: () => badges.claim(award.eventId),
+          onDefer: () => badges.defer(award.eventId),
+          onViewBadge: () async {
+            playTarget = await openBadgeDetail(routeContext, badges, badge);
+            if (playTarget != null && routeContext.mounted) {
+              await badges.defer(award.eventId);
+              if (routeContext.mounted) Navigator.of(routeContext).pop();
+            }
+          },
+        ),
+      );
+      await Navigator.of(context).push(route);
+      await route.completed;
+    } finally {
+      _badgePresentationOpen = false;
+    }
+    if (!mounted) return;
+    if (playTarget case final target?) await _openBadgeTarget(target);
+    _scheduleBadgePresentation();
+  }
+
+  Future<void> _openBadgeTarget(String target) async {
+    switch (target) {
+      case 'sudoku':
+        await _play();
+      case 'rubik':
+        if (context.read<CubeSolveApi?>() case final api?) await _openCube(api);
+      case 'puzzle':
+        await _openGame(ScoreGame.puzzle);
+      case 'caro':
+        await _openGame(ScoreGame.caro);
+      case 'missions':
+        if (_dailyProgress case final progress?) {
+          await _openDailyMissions(progress);
+        }
+      case 'checkIn':
+        if (_rewards case final rewards?) {
+          await showRewardsSheet(context, rewards);
+        }
+      case 'leaderboard':
+        _navigate(1);
+      case 'friends' || 'weeklyGoal':
+        _navigate(2);
+    }
+    if (_badges case final badges? when mounted) await badges.refresh();
   }
 
   void _refreshHighlights() {
@@ -423,6 +541,7 @@ class _GameHomeState extends State<GameHome> {
                             listenable: Listenable.merge([
                               _dailyProgress,
                               _rewards,
+                              _badges,
                             ]),
                             builder: (context, _) {
                               final missions = _dailyProgress;
@@ -447,11 +566,14 @@ class _GameHomeState extends State<GameHome> {
                                     today: today,
                                     practice: progress,
                                     missionXp: daily?.missionXp,
+                                    badgeXp: _badges?.badgeXp ?? 0,
                                     weekPlayedDates: {
                                       ...?daily?.weekPlayedDates,
                                       if (completed) today,
                                     },
                                     rewards: _rewards,
+                                    onCheckIn: () =>
+                                        unawaited(_openBadgeTarget('checkIn')),
                                   ),
                                   _DailyChallenge(
                                     completed: completed,
@@ -525,13 +647,14 @@ class _GameHomeState extends State<GameHome> {
                 practice: progress,
                 progress: _dailyProgress,
                 rewards: _rewards,
+                badges: _badges,
+                onBadgeTarget: _openBadgeTarget,
                 reloadPractice: _reloadPractice,
-                onPlay: (game) => switch (game) {
-                  ScoreGame.sudoku => unawaited(_play()),
-                  ScoreGame.rubik => unawaited(
+                onPlay: (game) async => switch (game) {
+                  ScoreGame.sudoku => _play(),
+                  ScoreGame.rubik =>
                     cubeApi == null ? null : _openCube(cubeApi),
-                  ),
-                  _ => unawaited(_openGame(game)),
+                  _ => _openGame(game),
                 },
               )
             else
@@ -838,7 +961,7 @@ class _GameLibrary extends StatelessWidget {
               skill: 'Tư duy không gian',
               metric: switch (puzzle?.bestScore) {
                 final score? => 'Cao nhất · ${scoreNumber(score)} điểm',
-                _ when snapshot.hasData => 'Chưa có điểm xếp hạng',
+                _ when snapshot.hasData => 'Chưa có điểm',
                 _ => dataUnavailable,
               },
               accent: NeuroTheme.sliding,
@@ -923,7 +1046,7 @@ class _GameTile extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 5, 10, 12),
+          padding: const EdgeInsets.fromLTRB(10, 5, 10, 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -941,7 +1064,7 @@ class _GameTile extends StatelessWidget {
               const SizedBox(height: 2),
               Text(
                 metric,
-                style: type.bodyLarge?.copyWith(
+                style: type.bodyMedium?.copyWith(
                   color: accent,
                   fontWeight: FontWeight.w600,
                   height: 1.3,

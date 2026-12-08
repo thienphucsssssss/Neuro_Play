@@ -17,8 +17,8 @@ final class PracticeProgress {
   int get level => 1 + totalXp ~/ xpPerLevel;
   int get levelXp => totalXp % xpPerLevel;
 
-  ({int level, int levelXp}) experience({int missionXp = 0}) {
-    final xp = totalXp + missionXp;
+  ({int level, int levelXp}) experience({int missionXp = 0, int badgeXp = 0}) {
+    final xp = totalXp + missionXp + badgeXp;
     return (level: 1 + xp ~/ xpPerLevel, levelXp: xp % xpPerLevel);
   }
 

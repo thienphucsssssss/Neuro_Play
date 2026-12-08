@@ -1,13 +1,19 @@
 import 'package:dio/dio.dart';
 
 import '../../../auth/auth_models.dart';
+import '../../../badges/badge_models.dart';
 import '../../../core/realtime_connection.dart';
 import '../../../matches/match_api.dart';
 import '../caro_board.dart';
 
 enum CaroDuelRole { host, guest }
 
-typedef CaroDuelPlayer = ({String username, String displayName, bool ready});
+typedef CaroDuelPlayer = ({
+  String username,
+  String displayName,
+  bool ready,
+  List<BadgeShowcaseEntry> showcase,
+});
 
 final class CaroDuel {
   const CaroDuel({
@@ -77,6 +83,7 @@ final class CaroDuel {
     username: player['username'] as String,
     displayName: player['displayName'] as String,
     ready: player['ready'] as bool,
+    showcase: BadgeShowcaseEntry.listFromJson(player['showcase']),
   );
 
   final String id;

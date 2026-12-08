@@ -59,12 +59,14 @@ class SudokuResultView extends StatelessWidget {
     required this.onHome,
     required this.onReplay,
     this.missionXp = 0,
+    this.badgeXp = 0,
     super.key,
   });
 
   final SudokuResult result;
   final PracticeProgress? progress;
   final int missionXp;
+  final int badgeXp;
   final DateTime completedAt;
   final VoidCallback onHome;
   final VoidCallback onReplay;
@@ -73,9 +75,8 @@ class SudokuResultView extends StatelessWidget {
   Widget build(BuildContext context) {
     final type = Theme.of(context).textTheme;
     final practice = progress;
-    final xp = (practice?.totalXp ?? 0) + missionXp;
-    final level = 1 + xp ~/ PracticeProgress.xpPerLevel;
-    final levelXp = xp % PracticeProgress.xpPerLevel;
+    final (:level, :levelXp) = (practice ?? const PracticeProgress.empty())
+        .experience(missionXp: missionXp, badgeXp: badgeXp);
     final outcome = Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(

@@ -1,12 +1,16 @@
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../auth/auth_models.dart';
+import '../badges/badge_models.dart';
+import '../badges/badge_showcase.dart';
 import '../core/neuro_theme.dart';
 import '../core/practice_progress.dart';
 import '../core/rewards_panel.dart';
 import '../games/game_widgets.dart';
 import 'competition_api.dart';
 import 'profile_avatar.dart';
+import 'profile_api.dart';
 import 'score_widgets.dart';
 
 typedef ProfileRank = ({int? rank, int? ratedMatches, bool failed});
@@ -14,25 +18,48 @@ typedef ProfileRank = ({int? rank, int? ratedMatches, bool failed});
 class ProfileSummary extends StatelessWidget {
   const ProfileSummary({
     required this.user,
+    required this.displayName,
+    required this.portrait,
     required this.practice,
     required this.missionXp,
     required this.streak,
     required this.totalScore,
     required this.openSettings,
+    this.joinedAt,
+    this.badgeXp = 0,
+    this.showcase = const [],
+    this.onEditShowcase,
+    this.onEdit,
+    this.onFriends,
+    this.onShare,
     super.key,
   });
 
   final AuthUser user;
+  final String displayName;
+  final ProfilePortrait portrait;
   final PracticeProgress? practice;
   final int? missionXp;
   final int? streak;
   final int? totalScore;
   final VoidCallback openSettings;
+  final DateTime? joinedAt;
+  final int badgeXp;
+  final List<BadgeShowcaseEntry> showcase;
+  final VoidCallback? onEditShowcase;
+  final VoidCallback? onEdit;
+  final VoidCallback? onFriends;
+  final VoidCallback? onShare;
 
   @override
   Widget build(BuildContext context) {
     final type = Theme.of(context).textTheme;
-    final experience = practice?.experience(missionXp: missionXp ?? 0);
+    final base =
+        practice ?? (badgeXp > 0 ? const PracticeProgress.empty() : null);
+    final experience = base?.experience(
+      missionXp: missionXp ?? 0,
+      badgeXp: badgeXp,
+    );
     final levelXp = experience?.levelXp;
     final goal = PracticeProgress.xpPerLevel;
     return DecoratedBox(
@@ -57,9 +84,38 @@ class ProfileSummary extends StatelessWidget {
                 child: Row(
                   spacing: 12,
                   children: [
-                    ProfileAvatar(user: user),
+                    ProfileAvatar(
+                      user: user,
+                      portrait: portrait,
+                      onEdit: onEdit,
+                    ),
                     Expanded(
-                      child: Text(user.displayName, style: type.headlineSmall),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 4,
+                        children: [
+                          Text(displayName, style: type.headlineSmall),
+                          if (showcase.isNotEmpty)
+                            BadgeShowcaseStrip(badges: showcase),
+                          if (onEditShowcase != null)
+                            TextButton(
+                              onPressed: onEditShowcase,
+                              style: TextButton.styleFrom(
+                                minimumSize: const Size(48, 48),
+                                padding: EdgeInsets.zero,
+                                alignment: Alignment.centerLeft,
+                              ),
+                              child: const Text('Trang trí huy hiệu'),
+                            ),
+                          if (joinedAt case final joined?)
+                            Text(
+                              'Tham gia ${DateFormat('dd/MM/yyyy').format(joined.add(const Duration(hours: 7)))}',
+                              style: type.bodyMedium?.copyWith(
+                                color: NeuroTheme.onPrimaryContainer,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                     IconButton(
                       tooltip: 'Cài đặt tài khoản',
@@ -74,6 +130,39 @@ class ProfileSummary extends StatelessWidget {
                 ),
               ),
             ),
+            if (onEdit != null || onFriends != null || onShare != null)
+              Wrap(
+                spacing: 5,
+                runSpacing: 4,
+                children: [
+                  if (onEdit != null)
+                    OutlinedButton(
+                      onPressed: onEdit,
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      child: const Text('Chỉnh sửa'),
+                    ),
+                  if (onFriends != null)
+                    TextButton.icon(
+                      onPressed: onFriends,
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      icon: const Icon(Icons.group_outlined, size: 18),
+                      label: const Text('Bạn bè'),
+                    ),
+                  if (onShare != null)
+                    TextButton.icon(
+                      onPressed: onShare,
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      icon: const Icon(Icons.share_outlined, size: 18),
+                      label: const Text('Chia sẻ'),
+                    ),
+                ],
+              ),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               spacing: 4,

@@ -9,6 +9,11 @@ function trimmed(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+export function normalizeDisplayName(value: unknown): string | null {
+  const name = trimmed(value);
+  return name && [...name].length <= 80 && !/[\p{Cc}\p{Cs}]/u.test(name) ? name : null;
+}
+
 function isEmail(value: string): boolean {
   return [...value].length <= 254 && emailPattern.test(value);
 }
@@ -29,8 +34,8 @@ export function readRegistration(body: unknown) {
   if (body.displayName !== undefined && typeof body.displayName !== 'string') return null;
 
   const username = enteredUsername.toLowerCase();
-  const displayName = body.displayName?.trim() || username;
-  if ([...displayName].length > 80) return null;
+  const displayName = normalizeDisplayName(body.displayName?.trim() || username);
+  if (displayName === null) return null;
 
   return { username, email, password, displayName };
 }

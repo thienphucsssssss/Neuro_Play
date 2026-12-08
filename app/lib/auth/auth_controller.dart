@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -29,6 +30,34 @@ final class AuthController extends ChangeNotifier {
   String? get message => _message;
   bool get busy => _workFinished != null;
   bool get profileRetry => _profileRetry;
+
+  // This only locates the device's read-only cache. The server authorizes requests.
+  String? get cachedSessionUserId {
+    final token = _refreshToken;
+    if (_phase != AuthPhase.retry || token == null || _storageNeedsClear) {
+      return null;
+    }
+    final parts = token.split('.');
+    if (parts.length != 3) return null;
+    try {
+      final claims = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+      );
+      if (claims
+          case {
+            'sub': final String uid,
+            'aud': 'neuro-play:refresh',
+            'exp': final int expiry,
+          }
+          when expiry > DateTime.now().millisecondsSinceEpoch ~/ 1000 &&
+              RegExp(r'^[1-9][0-9]{0,19}$').hasMatch(uid)) {
+        return uid;
+      }
+    } on FormatException {
+      return null;
+    }
+    return null;
+  }
 
   Future<T> requestWithSession<T>(Future<T> Function(String) send) =>
       _withCurrentSession(

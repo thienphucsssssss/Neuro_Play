@@ -1,6 +1,8 @@
 import 'package:dio/dio.dart';
 
 import '../auth/auth_models.dart';
+import '../badges/badge_controller.dart';
+import '../badges/badge_models.dart';
 import '../chat/chat_api.dart';
 import '../chat/chat_socket.dart';
 import '../games/rubik/cube.dart';
@@ -11,6 +13,7 @@ import '../matches/match_socket.dart';
 import '../scores/caro_leaderboard_api.dart';
 import '../scores/competition_api.dart';
 import '../scores/friends_api.dart';
+import '../scores/profile_api.dart';
 import '../sudoku/sudoku_api.dart';
 import '../sudoku/sudoku_coach.dart';
 import '../sudoku/sudoku_puzzle.dart';
@@ -25,8 +28,10 @@ class ApiClient
         SudokuCoachApi,
         RewardsApi,
         DailyProgressApi,
+        BadgeApi,
         CompetitionApi,
         FilteredScoreHistoryApi,
+        ProfileApi,
         CaroLeaderboardApi,
         FriendsApi,
         CaroReplayApi,
@@ -97,6 +102,43 @@ class ApiClient
   @override
   Future<DailyProgress> dailyProgress(String token) =>
       _authorizedJson('/api/practice/progress', token, DailyProgress.fromJson);
+
+  @override
+  Future<BadgeSnapshot> badgeSnapshot(String token) =>
+      _authorizedJson('/api/badges/me', token, BadgeSnapshot.fromJson);
+
+  @override
+  Future<int> claimBadge(String token, String eventId) => _authorizedJson(
+    '/api/badges/me/claims',
+    token,
+    (json) => json['badgeXp'] as int,
+    body: {'eventId': eventId},
+  );
+
+  @override
+  Future<void> updateBadgePresentation(
+    String token,
+    String eventId,
+    String action,
+  ) => _request(() async {
+    await _http.post<void>(
+      '/api/badges/me/presentations',
+      data: {'eventId': eventId, 'action': action},
+      options: Options(headers: {'Authorization': 'Bearer $token'}),
+    );
+  });
+
+  @override
+  Future<List<BadgeShowcaseEntry>> saveBadgeShowcase(
+    String token,
+    List<String> badgeIds,
+  ) => _authorizedJson(
+    '/api/badges/me/showcase',
+    token,
+    (json) => BadgeShowcaseEntry.listFromJson(json['showcase']),
+    body: {'badgeIds': badgeIds},
+    method: 'PUT',
+  );
 
   @override
   Future<RewardStatus> rewards(String token) =>
@@ -446,6 +488,20 @@ class ApiClient
         CaroReplayRecord.fromJson,
       );
 
+  @override
+  Future<ProfileDetails> profileDetails(String token) =>
+      _authorizedJson('/api/profile/me', token, ProfileDetails.fromJson);
+
+  @override
+  Future<ProfileDetails> updateProfile(String token, ProfileChanges update) =>
+      _authorizedJson(
+        '/api/profile/me',
+        token,
+        ProfileDetails.fromJson,
+        body: update.toJson(),
+        method: 'PATCH',
+      );
+
   Future<T> _authorizedJson<T>(
     String path,
     String token,
@@ -454,6 +510,7 @@ class ApiClient
     Map<String, Object>? query,
     CancelToken? cancel,
     Duration? receiveTimeout,
+    String? method,
   }) => _request(() async {
     final response = await _http.request<Map<String, dynamic>>(
       path,
@@ -461,7 +518,7 @@ class ApiClient
       queryParameters: query,
       cancelToken: cancel,
       options: Options(
-        method: body == null ? 'GET' : 'POST',
+        method: method ?? (body == null ? 'GET' : 'POST'),
         receiveTimeout: receiveTimeout,
         headers: {'Authorization': 'Bearer $token'},
       ),

@@ -13,11 +13,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 void main() {
-  testWidgets('invites, plays and renders Caro ELO on a narrow screen', (
+  testWidgets('plays Caro with both showcases and ELO on a narrow screen', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(320, 660));
     addTearDown(() => tester.binding.setSurfaceSize(null));
+    final semantics = tester.ensureSemantics();
     final fixture = _Fixture();
     final auth = AuthController(api: fixture, tokenStore: fixture);
     await auth.login('host', 'test');
@@ -52,10 +53,22 @@ void main() {
     fixture.publish(_snapshot(MatchStatus.waiting, revision: 2));
     await tester.pumpAndSettle();
     expect(fixture.calls, contains('join'));
+    final ownBadges = find.bySemanticsLabel(RegExp('Khai Cuộc.*Đồng'));
+    final opponentBadges = find.bySemanticsLabel(RegExp('Chiến Thắng.*Vàng'));
+    expect(ownBadges, findsOneWidget);
+    expect(opponentBadges, findsOneWidget);
+    await tester.tap(opponentBadges);
+    await tester.pumpAndSettle();
+    expect(find.text('Chiến Thắng'), findsOneWidget);
+    expect(find.text('Cấp Vàng'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Chiến Thắng'))).pop();
+    await tester.pumpAndSettle();
     final ready = find.widgetWithText(FilledButton, 'Sẵn sàng');
     await tester.tap(ready);
     await tester.pumpAndSettle();
     expect(find.text('Đến lượt bạn'), findsOneWidget);
+    expect(ownBadges, findsOneWidget);
+    expect(opponentBadges, findsOneWidget);
 
     final grid = tester.widget<CaroGrid>(find.byType(CaroGrid));
     grid.onTap!(CaroBoard.center);
@@ -77,6 +90,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(result, findsOneWidget);
     expect(tester.takeException(), isNull);
+    semantics.dispose();
     await tester.pumpWidget(const SizedBox.shrink());
     auth.dispose();
   });
@@ -100,6 +114,8 @@ void main() {
     expect(snapshot.board!.cells[112], CaroMark.x);
     expect(snapshot.lastCell, 112);
     expect(snapshot.myTurn, isTrue);
+    expect(snapshot.me.showcase, isEmpty);
+    expect(snapshot.opponent.showcase, isEmpty);
   });
 }
 
@@ -107,25 +123,37 @@ CaroDuel _snapshot(
   MatchStatus status, {
   required int revision,
   bool won = false,
-}) => CaroDuel(
-  id: 'caro-demo',
-  status: status,
-  role: CaroDuelRole.host,
-  me: (username: 'host', displayName: 'Chủ', ready: revision >= 3),
-  opponent: (username: 'guest', displayName: 'Khách', ready: revision >= 3),
-  revision: revision,
-  serverNow: DateTime.now().millisecondsSinceEpoch,
-  moveNo: won ? 1 : 0,
-  turn: status == MatchStatus.playing ? CaroDuelRole.host : null,
-  board: status == MatchStatus.playing || won ? CaroBoard.empty() : null,
-  rating: won
-      ? MatchRating.fromJson({
-          'outcome': 'win',
-          'eloBefore': 1000,
-          'eloAfter': 1016,
-        })
-      : null,
-);
+}) => CaroDuel.fromJson({
+  'game': 'caro',
+  'id': 'caro-demo',
+  'status': status.name,
+  'role': 'host',
+  'me': {
+    'username': 'host',
+    'displayName': 'Chủ',
+    'ready': revision >= 3,
+    'showcase': [
+      {'badgeId': 'start', 'nameVi': 'Khai Cuộc', 'icon': 'circle', 'tier': 1},
+    ],
+  },
+  'opponent': {
+    'username': 'guest',
+    'displayName': 'Khách',
+    'ready': revision >= 3,
+    'showcase': [
+      {'badgeId': 'win', 'nameVi': 'Chiến Thắng', 'icon': 'trophy', 'tier': 3},
+      {'badgeId': 'play', 'nameVi': 'Vào Trận', 'icon': 'bolt', 'tier': 1},
+      {'badgeId': 'skill', 'nameVi': 'Kỳ Thủ', 'icon': 'crown', 'tier': 2},
+    ],
+  },
+  'revision': revision,
+  'serverNow': DateTime.now().millisecondsSinceEpoch,
+  'moveNo': won ? 1 : 0,
+  if (status == MatchStatus.playing) 'turn': 'host',
+  if (status == MatchStatus.playing || won)
+    'board': List.filled(225, '0').join(),
+  if (won) 'result': {'outcome': 'win', 'eloBefore': 1000, 'eloAfter': 1016},
+});
 
 class _Fixture
     implements CaroDuelApi, CaroDuelSocket, AuthApi, RefreshTokenStore {
@@ -144,9 +172,7 @@ class _Fixture
   }
 
   @override
-  Future<List<CaroDuel>> matches(String token) async => [
-    ?_current,
-  ];
+  Future<List<CaroDuel>> matches(String token) async => [?_current];
 
   @override
   Future<CaroDuel> invite(

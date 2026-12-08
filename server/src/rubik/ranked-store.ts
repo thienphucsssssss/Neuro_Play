@@ -1,6 +1,8 @@
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
+import { markBadgeDirty } from '../badges/dirty.ts';
 import { transact } from '../config/transaction.ts';
 import { RankedRequestError } from '../ranked/errors.ts';
+import { lockRewardAccount } from '../rewards/store.ts';
 import { CubeSolveError, type SolveCube } from './contracts.ts';
 import { applyRankedTurn, rankedScramble, rubikScore, solvedFacelets, toCubeMove } from './ranked-rules.ts';
 
@@ -72,6 +74,7 @@ export function moveRankedCube(pool: Pool, userId: string, sessionId: string, mo
   const move = toCubeMove(notation);
   if (!move) throw new RankedRequestError(400, 'Nước Rubik không hợp lệ.');
   return transact(pool, async (db) => {
+    await lockRewardAccount(db, userId);
     const round = await load(db, userId, sessionId, true);
     if (round.moveNo === moveNo && round.lastMove === notation) return snapshot(db, sessionId, round);
     if (round.status !== 'active' || round.moveNo + 1 !== moveNo) throw stale();
@@ -96,6 +99,7 @@ export function moveRankedCube(pool: Pool, userId: string, sessionId: string, mo
          VALUES (CAST(? AS UNSIGNED), CAST(? AS UNSIGNED), ?, 'medium', ?, ?, 0)`,
         [sessionId, userId, round.gameId, rubikScore(durationSec, moveNo, round.hintsUsed), durationSec],
       );
+      await markBadgeDirty(db, userId);
     }
     return snapshot(db, sessionId, await load(db, userId, sessionId));
   });

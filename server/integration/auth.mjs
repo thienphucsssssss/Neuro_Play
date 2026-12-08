@@ -7,6 +7,7 @@ import bcrypt from 'bcrypt';
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import { createPool } from 'mysql2/promise';
+import { encode } from 'jpeg-js';
 import { createApp } from '../src/app.ts';
 import { requireLiveSession } from '../src/auth/live-session.ts';
 import { createTokens } from '../src/auth/tokens.ts';
@@ -14,6 +15,7 @@ import { generateSudoku } from '../src/sudoku/generator.ts';
 import { createSudokuRouter } from '../src/sudoku/router.ts';
 import { makeSudokuCoach, validateCoachStep } from '../src/sudoku/coach.ts';
 import { createRubikSolver } from '../src/rubik/solver.ts';
+import { periodStart } from '../src/scores/query.ts';
 import { close, serve } from '../test-support/http.mjs';
 
 const {
@@ -48,7 +50,13 @@ let fixtureNumber = 0;
 let schemaReady = false;
 
 before(async () => {
-  for (const file of ['001_initial.sql', '002_auth_sessions.sql', '003_sudoku_progress.sql', '004_ranked_games.sql', '007_reward_events.sql', '008_caro_turns.sql', '009_rubik_ranked.sql', '010_friendships.sql']) {
+  for (const file of [
+    '001_initial.sql', '002_auth_sessions.sql', '003_sudoku_progress.sql',
+    '004_ranked_games.sql', '005_realtime_matches.sql', '006_direct_chat.sql',
+    '007_reward_events.sql', '008_caro_turns.sql', '009_rubik_ranked.sql',
+    '010_friendships.sql', '011_caro_elo.sql', '012_profile_preferences.sql',
+    '013_badges.sql', '014_badge_catalog_activation.sql', '015_badge_showcase.sql',
+  ]) {
     const sql = await readFile(new URL(`../sql/${file}`, import.meta.url), 'utf8');
     await pool.query(sql);
   }
@@ -134,6 +142,74 @@ test('practice progress is account scoped and reads only committed, completed ro
     await connection.rollback();
     connection.release();
   }
+});
+
+test('profile edits and goal synchronize across sessions, and weekly stats exclude old rounds', async (context) => {
+  const { request, auth } = await startApi(context);
+  const player = credentials();
+  const owner = await register(auth, player);
+  const first = await login(auth, player);
+  const second = await login(auth, player);
+  const outsider = credentials();
+  await register(auth, outsider);
+  const third = await login(auth, outsider);
+  const path = '/api/profile/me';
+  const read = (token) => request(path, { accessToken: token.accessToken });
+  const patch = (token, body) => request(path, { method: 'PATCH', accessToken: token.accessToken, body });
+  assert.equal((await request(path)).status, 401);
+  assert.equal((await read(first)).headers.get('cache-control'), 'no-store');
+  const initial = await (await read(first)).json();
+  assert.equal(initial.weeklyGoal, null);
+  assert.equal(initial.practiceSeconds, 0);
+  assert.equal(initial.weeklyPracticeSeconds, 0);
+  assert.deepEqual(initial.roundsByDay, Array(7).fill(0));
+  assert.deepEqual(initial.avatar, { kind: 'default' });
+  assert.ok(Number.isFinite(Date.parse(initial.joinedAt)));
+
+  const now = Date.now();
+  const monday = periodStart('week', now);
+  await seedSudokuScore(owner.id, 'easy', monday - 1000, 250, 35);
+  await seedSudokuScore(owner.id, 'medium', monday, 300, 40);
+  const saved = await patch(first, {
+    displayName: '  Minh Nhật  ', avatar: { kind: 'character', id: 'robot' }, weeklyGoal: 8,
+  });
+  assert.equal(saved.status, 200);
+  const synced = await (await read(second)).json();
+  assert.equal(synced.displayName, 'Minh Nhật');
+  assert.equal(synced.weeklyGoal, 8);
+  assert.deepEqual(synced.avatar, { kind: 'character', id: 'robot' });
+  assert.deepEqual(synced.roundsByDay, [1, 0, 0, 0, 0, 0, 0]);
+  assert.equal(synced.practiceSeconds, 75);
+  assert.equal(synced.weeklyPracticeSeconds, 40);
+  assert.equal(synced.weekStart, new Date(monday).toISOString());
+  assert.equal(Date.parse(synced.nextWeekAt), monday + 7 * 86400000);
+  assert.equal((await (await auth('me', { accessToken: second.accessToken })).json()).user.displayName, 'Minh Nhật');
+
+  const jpeg = encode({ width: 256, height: 256, data: Buffer.alloc(256 * 256 * 4, 128), comments: ['private metadata'] }, 80).data;
+  const [photo, privacy] = await Promise.all([
+    patch(first, { avatar: { kind: 'photo', jpeg: jpeg.toString('base64') } }),
+    patch(second, { shareEnabled: false }),
+  ]);
+  assert.equal(photo.status, 200);
+  assert.equal(privacy.status, 200);
+  const updated = await (await read(first)).json();
+  assert.equal(updated.avatar.kind, 'photo');
+  assert.equal(Buffer.from(updated.avatar.jpeg, 'base64').includes('private metadata'), false);
+  assert.equal(updated.shareEnabled, false);
+  assert.equal(updated.weeklyGoal, 8);
+  assert.deepEqual(updated.roundsByDay, synced.roundsByDay);
+
+  assert.equal((await patch(first, { avatar: { kind: 'photo', jpeg: 'YWJj' } })).status, 400);
+  assert.equal((await patch(first, { weeklyGoal: 0 })).status, 400);
+  assert.equal((await patch(first, { id: owner.id, displayName: 'Sai' })).status, 400);
+  const separate = await (await read(third)).json();
+  assert.notEqual(separate.displayName, 'Minh Nhật');
+  assert.deepEqual(separate.avatar, { kind: 'default' });
+  assert.deepEqual(separate.roundsByDay, Array(7).fill(0));
+  assert.equal(separate.weeklyGoal, null);
+  assert.equal(separate.shareEnabled, true);
+  assert.equal((await patch(second, { avatar: { kind: 'default' } })).status, 200);
+  assert.deepEqual((await (await read(first)).json()).avatar, { kind: 'default' });
 });
 
 async function authApi(context) {

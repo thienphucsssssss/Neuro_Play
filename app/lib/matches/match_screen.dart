@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../auth/auth_models.dart';
+import '../badges/badge_showcase.dart';
 import '../core/neuro_theme.dart';
 import '../sudoku/sudoku_board.dart';
 import '../sudoku/sudoku_grid.dart';
@@ -335,10 +336,13 @@ class _MatchRoundState extends State<_MatchRound> {
   Widget build(BuildContext context) => ListView(
     padding: const EdgeInsets.all(NeuroTheme.gutter),
     children: [
-      Text(
-        '@${match.opponent.username} · ${match.difficulty.label}',
-        style: Theme.of(context).textTheme.titleMedium,
-      ),
+      if (match.active)
+        _participants()
+      else
+        Text(
+          '@${match.opponent.username} · ${match.difficulty.label}',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
       const SizedBox(height: 8),
       if (match.active && !controller.joined(match.id))
         const _Notice(Icons.cloud_off_outlined, 'Đang kết nối lại…'),
@@ -356,6 +360,32 @@ class _MatchRoundState extends State<_MatchRound> {
       },
     ],
   );
+
+  Widget _participants() {
+    final type = Theme.of(context).textTheme;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 8,
+      children: [
+        for (final player in [match.me, match.opponent])
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '@${player.username}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type.titleMedium,
+                ),
+                BadgeShowcaseStrip(badges: player.showcase, iconSize: 18),
+              ],
+            ),
+          ),
+        Text(match.difficulty.label, style: type.bodyMedium),
+      ],
+    );
+  }
 
   Widget _waiting() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
