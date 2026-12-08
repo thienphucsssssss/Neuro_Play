@@ -6,8 +6,8 @@ import { createBadgeFixturePool, registerBadgePlayer, seedCompletedRound } from 
 // Run against the local QA API after the badge migrations have been applied.
 // node --env-file=.env.badges-qa integration/seed-badges.mjs <scenario>
 const [scenario] = process.argv.slice(2);
-assert.ok(['empty', 'showcase', 'promote', 'rubik-jump'].includes(scenario),
-  'Choose a badge fixture scenario: empty, showcase, promote, or rubik-jump.');
+assert.ok(['empty', 'showcase', 'promote', 'rubik-jump', 'multi-unlock'].includes(scenario),
+  'Choose a badge fixture scenario: empty, showcase, promote, rubik-jump, or multi-unlock.');
 
 const {
   DB_HOST = '127.0.0.1', DB_PORT, DB_NAME, DB_USER, DB_PASSWORD,
@@ -97,6 +97,13 @@ try {
       game: 'rubik', difficulty: 'medium', duration: 90, score: 905,
       finishedAt: new Date(), seed: 'badge-qa-rubik-jump',
     }]);
+  } else if (scenario === 'multi-unlock') {
+    await readBadges(accessToken);
+    const finishedAt = new Date();
+    await seedRounds(id, Array.from({ length: 3 }, (_, index) => ({
+      game: 'sudoku', difficulty: 'easy', duration: 90, mistakes: 0,
+      finishedAt, seed: `badge-qa-multi-${index}`,
+    })));
   }
 
   const snapshot = await readBadges(accessToken);
@@ -110,6 +117,12 @@ try {
   }
   if (scenario === 'promote') assert.equal(badge('never_tired').tier, 3);
   if (scenario === 'rubik-jump') assert.equal(badge('rubik_record').tier, 3);
+  if (scenario === 'multi-unlock') {
+    assert.deepEqual(
+      snapshot.pending.filter(event => event.state === 'pending').map(event => event.badgeId).sort(),
+      ['flawless', 'sudoku_clean', 'sudoku_speed'],
+    );
+  }
   console.log(JSON.stringify({
     scenario,
     badgeXp: snapshot.badgeXp,

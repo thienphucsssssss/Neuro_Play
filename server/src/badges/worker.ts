@@ -30,6 +30,20 @@ export async function processBadgeWork(pool: Pool) {
     }
   }
 
+  const [due] = await pool.execute<UserId[]>(
+    `SELECT CAST(w.user_id AS CHAR) AS id FROM badge_weekly_goal_due w
+     LEFT JOIN badge_dirty_accounts d ON d.user_id = w.user_id
+     WHERE w.due_at <= CURRENT_TIMESTAMP(3) AND d.user_id IS NULL
+     ORDER BY w.due_at, w.user_id LIMIT ${batchSize}`,
+  );
+  for (const { id } of due) {
+    try {
+      await reconcileExistingAccount(pool, id);
+    } catch (error) {
+      console.error('Badge weekly goal reconciliation failed.', error);
+    }
+  }
+
   const [[rollout]] = await pool.execute<(RowDataPacket & { cursorId: string; maxUserId: string })[]>(
     `SELECT CAST(backfill_cursor AS CHAR) AS cursorId, CAST(backfill_max_user_id AS CHAR) AS maxUserId
      FROM badge_rollout WHERE id = 1`,

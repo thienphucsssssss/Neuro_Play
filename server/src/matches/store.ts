@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { markBadgeDirty } from '../badges/dirty.ts';
+import { readBadgeShowcases } from '../badges/showcase.ts';
+import type { BadgeShowcaseEntry } from '../badges/showcase.ts';
 import { transact } from '../config/transaction.ts';
 import { caroCells, caroWins } from '../ranked/rules.ts';
 import { generateSudoku, newSudokuSeed } from '../sudoku/generator.ts';
@@ -58,6 +60,7 @@ interface Player extends RowDataPacket {
   lastSeen: number | null;
   durationSec: number | null;
   score: number | null;
+  showcase?: BadgeShowcaseEntry[];
 }
 
 interface Result extends RowDataPacket {
@@ -117,6 +120,7 @@ function playerView(player: Player, solution: number[], puzzle: string) {
     durationSec: player.durationSec,
     mistakes: player.mistakes,
     score: player.score,
+    showcase: player.showcase ?? [],
   };
 }
 
@@ -403,7 +407,12 @@ export class MatchStore {
           }
         }
       }
-      if (changed || (announce && match.status === 'invited')) {
+      const shouldPublish = changed || (announce && match.status === 'invited');
+      if (user || shouldPublish) {
+        const showcases = await readBadgeShowcases(db, players.map(({ userId }) => userId));
+        for (const player of players) player.showcase = showcases.get(player.userId);
+      }
+      if (shouldPublish) {
         for (const player of players) updates.push({
           event, userId: player.userId, snapshot: snapshot(match, players, player, results, now),
         });

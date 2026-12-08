@@ -466,16 +466,30 @@ class _BadgeGrid extends StatelessWidget {
         NeuroBadgeTheme.gutter,
         6,
       ),
-      sliver: SliverGrid.builder(
-        itemCount: itemCount,
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: columns,
-          crossAxisSpacing: 8,
-          mainAxisSpacing: 22,
-          mainAxisExtent:
-              iconSize + 18 + scaler.scale(13) * 2.5 + scaler.scale(12) * 2.4,
-        ),
-        itemBuilder: itemBuilder,
+      sliver: SliverLayoutBuilder(
+        builder: (context, constraints) {
+          const columnGap = 8.0;
+          final tileWidth =
+              (constraints.crossAxisExtent - columnGap * (columns - 1)) /
+              columns;
+          final tierSize = scaler.scale(12);
+          final tierLineHeight = (tierSize * 1.2).ceilToDouble();
+          // Leave room for the status to wrap only if the text and pips are tight.
+          final tierHeight = tileWidth < tierSize * 3.8 + 34
+              ? tierLineHeight * 2 + 2
+              : tierLineHeight;
+          return SliverGrid.builder(
+            itemCount: itemCount,
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns,
+              crossAxisSpacing: columnGap,
+              mainAxisSpacing: 22,
+              mainAxisExtent:
+                  iconSize + 6 + scaler.scale(13) * 2.5 + tierHeight,
+            ),
+            itemBuilder: itemBuilder,
+          );
+        },
       ),
     );
   }
@@ -502,7 +516,6 @@ class _BadgeTile extends StatelessWidget {
     final scaler = MediaQuery.textScalerOf(context);
     final content = Column(
       children: [
-        const SizedBox(height: 4),
         BadgeIcon(
           size: size,
           tier: record?.tier ?? 0,

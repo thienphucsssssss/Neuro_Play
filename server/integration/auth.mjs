@@ -55,7 +55,7 @@ before(async () => {
     '004_ranked_games.sql', '005_realtime_matches.sql', '006_direct_chat.sql',
     '007_reward_events.sql', '008_caro_turns.sql', '009_rubik_ranked.sql',
     '010_friendships.sql', '011_caro_elo.sql', '012_profile_preferences.sql',
-    '013_badges.sql',
+    '013_badges.sql', '014_badge_catalog_activation.sql', '015_badge_showcase.sql',
   ]) {
     const sql = await readFile(new URL(`../sql/${file}`, import.meta.url), 'utf8');
     await pool.query(sql);

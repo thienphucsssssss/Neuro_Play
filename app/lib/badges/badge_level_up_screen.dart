@@ -95,14 +95,7 @@ class _BadgeLevelUpScreenState extends State<BadgeLevelUpScreen> {
         value: SystemUiOverlayStyle.light,
         child: Scaffold(
           backgroundColor: NeuroBadgeTheme.ink,
-          body: DecoratedBox(
-            decoration: const BoxDecoration(
-              gradient: RadialGradient(
-                center: Alignment(0, -0.46),
-                radius: 0.88,
-                colors: [NeuroBadgeTheme.celebration, NeuroBadgeTheme.ink],
-              ),
-            ),
+          body: _CelebrationBackdrop(
             child: SafeArea(
               minimum: const EdgeInsets.fromLTRB(20, 8, 20, 8),
               child: Center(
@@ -124,143 +117,148 @@ class _BadgeLevelUpScreenState extends State<BadgeLevelUpScreen> {
                         ),
                       ),
                       Expanded(
-                        child: LayoutBuilder(
-                          builder: (context, constraints) => SingleChildScrollView(
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                minHeight: (constraints.maxHeight - 24).clamp(
-                                  0,
-                                  double.infinity,
-                                ),
-                                minWidth: constraints.maxWidth,
-                              ),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  const Text(
-                                    'LÊN CẤP HUY HIỆU',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      color: NeuroBadgeTheme.celebrationGold,
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 14,
-                                      letterSpacing: 1.6,
-                                    ),
+                        child: Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: SingleChildScrollView(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    0,
+                                    12,
+                                    0,
+                                    14,
                                   ),
-                                  const SizedBox(height: 15),
-                                  _CelebrationEmblem(
-                                    icon: badge.icon,
-                                    tier: award.tier,
-                                  ),
-                                  const SizedBox(height: 12),
-                                  Semantics(
-                                    header: true,
-                                    child: Text(
-                                      badge.nameVi,
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(
-                                        color: NeuroBadgeTheme.card,
-                                        fontSize: 32,
-                                        fontWeight: FontWeight.w800,
-                                        height: 1.12,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    '${badgeTierLabel(award.previousTier)} → ${badgeTierLabel(award.tier)}',
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                      color: NeuroBadgeTheme.celebrationGold,
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 10),
-                                  Text(
-                                    '${badge.descriptionVi}\nMốc đã đạt · $goal',
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                      color: NeuroBadgeTheme.celebrationText,
-                                      fontSize: 16,
-                                      height: 1.4,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 16),
-                                  Wrap(
-                                    spacing: 8,
-                                    runSpacing: 8,
-                                    alignment: WrapAlignment.center,
+                                  child: Column(
                                     children: [
-                                      _RewardChip(
-                                        icon: Icons.bolt_outlined,
-                                        label: '+${badgeNumber(award.xp)} XP',
-                                      ),
-                                      if (award.frameId != null)
-                                        const _RewardChip(
-                                          icon: Icons.account_circle_outlined,
-                                          label: 'Khung avatar vàng',
+                                      const Text(
+                                        'LÊN CẤP HUY HIỆU',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          color:
+                                              NeuroBadgeTheme.celebrationGold,
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 14,
+                                          letterSpacing: 1.6,
                                         ),
+                                      ),
+                                      const SizedBox(height: 15),
+                                      _CelebrationEmblem(
+                                        icon: badge.icon,
+                                        tier: award.tier,
+                                      ),
+                                      const SizedBox(height: 12),
+                                      Semantics(
+                                        header: true,
+                                        child: Text(
+                                          badge.nameVi,
+                                          textAlign: TextAlign.center,
+                                          style: const TextStyle(
+                                            color: NeuroBadgeTheme.card,
+                                            fontSize: 32,
+                                            fontWeight: FontWeight.w800,
+                                            height: 1.12,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        '${badgeTierLabel(award.previousTier)} → ${badgeTierLabel(award.tier)}',
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          color:
+                                              NeuroBadgeTheme.celebrationGold,
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      Text(
+                                        '${badge.descriptionVi}\nMốc đã đạt · $goal',
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          color:
+                                              NeuroBadgeTheme.celebrationText,
+                                          fontSize: 16,
+                                          height: 1.4,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 16),
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 8,
+                                        alignment: WrapAlignment.center,
+                                        children: [
+                                          _RewardChip(
+                                            icon: Icons.bolt_outlined,
+                                            label:
+                                                '+${badgeNumber(award.xp)} XP',
+                                          ),
+                                        ],
+                                      ),
                                     ],
                                   ),
-                                ],
+                                ),
                               ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (_error case final error?)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: Semantics(
-                            liveRegion: true,
-                            child: Text(
-                              error,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                color: NeuroBadgeTheme.celebrationText,
+                              if (_error case final error?)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 8,
+                                  ),
+                                  child: Semantics(
+                                    liveRegion: true,
+                                    child: Text(
+                                      error,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        color: NeuroBadgeTheme.celebrationText,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              SizedBox(
+                                width: double.infinity,
+                                child: FilledButton(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor:
+                                        NeuroBadgeTheme.celebrationGold,
+                                    foregroundColor: NeuroBadgeTheme.ink,
+                                    minimumSize: const Size(
+                                      48,
+                                      NeuroBadgeTheme.actionHeight,
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                      vertical: 10,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    textStyle: const TextStyle(
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  onPressed: _busy ? null : _claim,
+                                  child: const Text('Nhận thưởng'),
+                                ),
                               ),
-                            ),
+                              TextButton(
+                                style: TextButton.styleFrom(
+                                  foregroundColor:
+                                      NeuroBadgeTheme.celebrationText,
+                                  minimumSize: const Size(48, 48),
+                                  textStyle: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                onPressed: _busy ? null : _view,
+                                child: const Text('Xem huy hiệu'),
+                              ),
+                            ],
                           ),
                         ),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: NeuroBadgeTheme.celebrationGold,
-                            foregroundColor: NeuroBadgeTheme.ink,
-                            minimumSize: const Size(
-                              48,
-                              NeuroBadgeTheme.actionHeight,
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 10,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            textStyle: const TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          onPressed: _busy ? null : _claim,
-                          child: const Text('Nhận thưởng'),
-                        ),
-                      ),
-                      TextButton(
-                        style: TextButton.styleFrom(
-                          foregroundColor: NeuroBadgeTheme.celebrationText,
-                          minimumSize: const Size(48, 48),
-                          textStyle: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        onPressed: _busy ? null : _view,
-                        child: const Text('Xem huy hiệu'),
                       ),
                     ],
                   ),
@@ -272,6 +270,38 @@ class _BadgeLevelUpScreenState extends State<BadgeLevelUpScreen> {
       ),
     );
   }
+}
+
+class _CelebrationBackdrop extends StatelessWidget {
+  const _CelebrationBackdrop({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: const BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [NeuroBadgeTheme.secondaryInk, NeuroBadgeTheme.ink],
+      ),
+    ),
+    child: DecoratedBox(
+      decoration: const BoxDecoration(
+        gradient: RadialGradient(
+          center: Alignment(0, -0.38),
+          radius: 1.1,
+          colors: [
+            NeuroBadgeTheme.celebrationLight,
+            NeuroBadgeTheme.celebration,
+            Colors.transparent,
+          ],
+          stops: [0, 0.48, 1],
+        ),
+      ),
+      child: child,
+    ),
+  );
 }
 
 class _CelebrationEmblem extends StatefulWidget {
@@ -326,7 +356,7 @@ class _CelebrationEmblemState extends State<_CelebrationEmblem>
 
   @override
   Widget build(BuildContext context) => SizedBox.square(
-    dimension: 206,
+    dimension: 246,
     child: RepaintBoundary(
       child: AnimatedBuilder(
         animation: Listenable.merge([_entrance, _shine]),
@@ -336,16 +366,20 @@ class _CelebrationEmblemState extends State<_CelebrationEmblem>
         builder: (context, child) {
           final reduce = _reducedMotion == true;
           final alpha = reduce
-              ? 0.25
-              : 0.25 + 0.11 * (1 - (_shine.value * 2 - 1).abs());
+              ? 0.52
+              : 0.52 + 0.16 * (1 - (_shine.value * 2 - 1).abs());
           return DecoratedBox(
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               gradient: RadialGradient(
                 colors: [
                   NeuroBadgeTheme.celebrationGold.withValues(alpha: alpha),
+                  NeuroBadgeTheme.celebrationGold.withValues(
+                    alpha: alpha * 0.7,
+                  ),
                   Colors.transparent,
                 ],
+                stops: const [0, 0.65, 1],
               ),
             ),
             child: reduce
@@ -389,7 +423,7 @@ class _RewardChip extends StatelessWidget {
               label,
               style: const TextStyle(
                 color: NeuroBadgeTheme.ink,
-                fontSize: 14,
+                fontSize: 13,
                 fontWeight: FontWeight.w700,
               ),
             ),

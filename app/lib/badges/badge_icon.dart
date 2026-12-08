@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
-import 'badge_models.dart';
 import 'badge_theme.dart';
 
 part 'badge_glyphs.dart';
@@ -106,13 +105,15 @@ class _BadgePainter extends CustomPainter {
         tier == 0 ? _dashedHexagon : _outerHexagon,
         stroke
           ..color = skeleton ? NeuroBadgeTheme.rule : palette.border
-          ..strokeWidth = 4,
+          ..strokeWidth = tier == 2 ? 5 : 4,
       )
       ..drawPath(
         _innerHexagon,
         stroke
-          ..color = NeuroBadgeTheme.card.withValues(alpha: 0.55)
-          ..strokeWidth = 2,
+          ..color = tier == 2
+              ? NeuroBadgeTheme.silverHighlight
+              : NeuroBadgeTheme.card.withValues(alpha: 0.55)
+          ..strokeWidth = tier == 2 ? 3 : 2,
       )
       ..translate(29, 29)
       ..scale(1.75);
@@ -137,55 +138,4 @@ class _BadgePainter extends CustomPainter {
       tier != oldDelegate.tier ||
       icon != oldDelegate.icon ||
       skeleton != oldDelegate.skeleton;
-}
-
-class BadgeAvatarFrame extends StatelessWidget {
-  const BadgeAvatarFrame({
-    required this.child,
-    required this.frameId,
-    this.badge,
-    super.key,
-  });
-
-  final Widget child;
-  final String? frameId;
-  final BadgeDefinition? badge;
-
-  @override
-  Widget build(BuildContext context) {
-    if (frameId == null) return child;
-    return Stack(
-      alignment: Alignment.center,
-      children: [
-        Positioned.fill(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: SweepGradient(
-                transform: GradientRotation(
-                  frameId!.codeUnits.fold<int>(0, (sum, code) => sum + code) %
-                      12 *
-                      0.5235987756,
-                ),
-                colors: const [
-                  NeuroBadgeTheme.goldBorder,
-                  NeuroBadgeTheme.celebrationGold,
-                  NeuroBadgeTheme.goldBorder,
-                  NeuroBadgeTheme.goldFill,
-                  NeuroBadgeTheme.goldBorder,
-                ],
-                stops: const [0, 0.28, 0.5, 0.8, 1],
-              ),
-            ),
-          ),
-        ),
-        Padding(padding: const EdgeInsets.all(5), child: child),
-        Positioned(
-          bottom: 0,
-          right: 0,
-          child: BadgeIcon(icon: badge?.icon ?? 'crown', tier: 3, size: 20),
-        ),
-      ],
-    );
-  }
 }

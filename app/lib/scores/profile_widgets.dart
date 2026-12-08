@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../auth/auth_models.dart';
 import '../badges/badge_models.dart';
+import '../badges/badge_showcase.dart';
 import '../core/neuro_theme.dart';
 import '../core/practice_progress.dart';
 import '../core/rewards_panel.dart';
@@ -26,8 +27,8 @@ class ProfileSummary extends StatelessWidget {
     required this.openSettings,
     this.joinedAt,
     this.badgeXp = 0,
-    this.frameId,
-    this.frameBadge,
+    this.showcase = const [],
+    this.onEditShowcase,
     this.onEdit,
     this.onFriends,
     this.onShare,
@@ -44,8 +45,8 @@ class ProfileSummary extends StatelessWidget {
   final VoidCallback openSettings;
   final DateTime? joinedAt;
   final int badgeXp;
-  final String? frameId;
-  final BadgeDefinition? frameBadge;
+  final List<BadgeShowcaseEntry> showcase;
+  final VoidCallback? onEditShowcase;
   final VoidCallback? onEdit;
   final VoidCallback? onFriends;
   final VoidCallback? onShare;
@@ -86,8 +87,6 @@ class ProfileSummary extends StatelessWidget {
                     ProfileAvatar(
                       user: user,
                       portrait: portrait,
-                      frameId: frameId,
-                      frameBadge: frameBadge,
                       onEdit: onEdit,
                     ),
                     Expanded(
@@ -96,6 +95,18 @@ class ProfileSummary extends StatelessWidget {
                         spacing: 4,
                         children: [
                           Text(displayName, style: type.headlineSmall),
+                          if (showcase.isNotEmpty)
+                            BadgeShowcaseStrip(badges: showcase),
+                          if (onEditShowcase != null)
+                            TextButton(
+                              onPressed: onEditShowcase,
+                              style: TextButton.styleFrom(
+                                minimumSize: const Size(48, 48),
+                                padding: EdgeInsets.zero,
+                                alignment: Alignment.centerLeft,
+                              ),
+                              child: const Text('Trang trí huy hiệu'),
+                            ),
                           if (joinedAt case final joined?)
                             Text(
                               'Tham gia ${DateFormat('dd/MM/yyyy').format(joined.add(const Duration(hours: 7)))}',

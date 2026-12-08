@@ -187,5 +187,8 @@ class _BadgeFixture implements BadgeApi {
   }
 
   @override
-  Future<void> equipBadgeFrame(String token, String? badgeId) async {}
+  Future<List<BadgeShowcaseEntry>> saveBadgeShowcase(
+    String token,
+    List<String> badgeIds,
+  ) async => [];
 }

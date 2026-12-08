@@ -1,3 +1,4 @@
+import '../badges/badge_models.dart';
 import '../sudoku/sudoku_puzzle.dart';
 
 enum MatchStatus { invited, waiting, countdown, playing, ended }
@@ -12,7 +13,8 @@ final class MatchPlayer {
       correctCells = json['correctCells'] as int,
       durationSec = json['durationSec'] as int?,
       mistakes = json['mistakes'] as int,
-      score = json['score'] as int?;
+      score = json['score'] as int?,
+      showcase = BadgeShowcaseEntry.listFromJson(json['showcase']);
 
   final String username;
   final String displayName;
@@ -21,6 +23,7 @@ final class MatchPlayer {
   final int? durationSec;
   final int mistakes;
   final int? score;
+  final List<BadgeShowcaseEntry> showcase;
 }
 
 final class MatchRating {

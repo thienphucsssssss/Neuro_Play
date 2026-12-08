@@ -129,14 +129,16 @@ class ApiClient
   });
 
   @override
-  Future<void> equipBadgeFrame(String token, String? badgeId) =>
-      _request(() async {
-        await _http.patch<void>(
-          '/api/badges/me/frame',
-          data: {'badgeId': badgeId},
-          options: Options(headers: {'Authorization': 'Bearer $token'}),
-        );
-      });
+  Future<List<BadgeShowcaseEntry>> saveBadgeShowcase(
+    String token,
+    List<String> badgeIds,
+  ) => _authorizedJson(
+    '/api/badges/me/showcase',
+    token,
+    (json) => BadgeShowcaseEntry.listFromJson(json['showcase']),
+    body: {'badgeIds': badgeIds},
+    method: 'PUT',
+  );
 
   @override
   Future<RewardStatus> rewards(String token) =>

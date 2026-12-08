@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../../auth/auth_controller.dart';
+import '../../../badges/badge_showcase.dart';
 import '../../../core/neuro_theme.dart';
 import '../../../matches/elo_badge.dart';
 import '../../../matches/match_api.dart';
@@ -630,6 +631,8 @@ class _DuelParticipants extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(name, maxLines: 2, overflow: TextOverflow.ellipsis),
+                    if (match.active)
+                      BadgeShowcaseStrip(badges: player.showcase, iconSize: 18),
                     if (match.status == MatchStatus.waiting)
                       Text(
                         player.ready ? 'Đã sẵn sàng' : 'Chưa sẵn sàng',

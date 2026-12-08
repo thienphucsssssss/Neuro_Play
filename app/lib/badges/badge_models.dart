@@ -215,6 +215,49 @@ class BadgeBackfillNotice {
   Map<String, dynamic> toJson() => {'eventId': eventId, 'count': count};
 }
 
+class BadgeShowcaseEntry {
+  const BadgeShowcaseEntry({
+    required this.badgeId,
+    required this.nameVi,
+    required this.icon,
+    required this.tier,
+  });
+
+  static List<BadgeShowcaseEntry> listFromJson(Object? value) {
+    if (value is! List) return const [];
+    final entries = <BadgeShowcaseEntry>[];
+    final ids = <String>{};
+    for (final item in value) {
+      if (item
+          case {
+            'badgeId': final String id,
+            'nameVi': final String name,
+            'icon': final String icon,
+            'tier': final int tier,
+          }
+          when tier >= 1 && tier <= 3 && ids.add(id)) {
+        entries.add(
+          BadgeShowcaseEntry(badgeId: id, nameVi: name, icon: icon, tier: tier),
+        );
+        if (entries.length == 3) break;
+      }
+    }
+    return List.unmodifiable(entries);
+  }
+
+  final String badgeId;
+  final String nameVi;
+  final String icon;
+  final int tier;
+
+  Map<String, dynamic> toJson() => {
+    'badgeId': badgeId,
+    'nameVi': nameVi,
+    'icon': icon,
+    'tier': tier,
+  };
+}
+
 class BadgeSnapshot {
   BadgeSnapshot({
     required this.catalogVersion,
@@ -225,7 +268,9 @@ class BadgeSnapshot {
     required this.syncedAt,
     this.backfillNotice,
     this.equippedFrameId,
-  }) : catalog = List.unmodifiable(catalog),
+    List<BadgeShowcaseEntry> showcase = const [],
+  }) : showcase = List.unmodifiable(showcase),
+       catalog = List.unmodifiable(catalog),
        progress = List.unmodifiable(progress),
        pending = List.unmodifiable(pending),
        _definitionsById = {for (final badge in catalog) badge.id: badge},
@@ -253,6 +298,7 @@ class BadgeSnapshot {
           : BadgeBackfillNotice.fromJson(notice),
       syncedAt: DateTime.parse(json['syncedAt'] as String),
       equippedFrameId: json['equippedFrameId'] as String?,
+      showcase: BadgeShowcaseEntry.listFromJson(json['showcase']),
     );
   }
 
@@ -264,8 +310,21 @@ class BadgeSnapshot {
   final BadgeBackfillNotice? backfillNotice;
   final DateTime syncedAt;
   final String? equippedFrameId;
+  final List<BadgeShowcaseEntry> showcase;
   final Map<String, BadgeDefinition> _definitionsById;
   final Map<String, BadgeProgress> _progressById;
+
+  BadgeSnapshot withShowcase(List<BadgeShowcaseEntry> entries) => BadgeSnapshot(
+    catalogVersion: catalogVersion,
+    catalog: catalog,
+    progress: progress,
+    badgeXp: badgeXp,
+    pending: pending,
+    syncedAt: syncedAt,
+    backfillNotice: backfillNotice,
+    equippedFrameId: equippedFrameId,
+    showcase: entries,
+  );
 
   BadgeDefinition? definitionFor(String id) => _definitionsById[id];
 
@@ -290,5 +349,6 @@ class BadgeSnapshot {
     'backfillNotice': backfillNotice?.toJson(),
     'syncedAt': syncedAt.toIso8601String(),
     'equippedFrameId': equippedFrameId,
+    'showcase': showcase.map((badge) => badge.toJson()).toList(),
   };
 }

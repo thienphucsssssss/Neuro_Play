@@ -6,8 +6,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../auth/auth_models.dart';
 import '../auth/auth_validation.dart';
-import '../badges/badge_icon.dart';
-import '../badges/badge_models.dart';
 import '../core/neuro_theme.dart';
 import 'profile_api.dart';
 import 'score_widgets.dart';
@@ -32,15 +30,11 @@ class ProfileAvatar extends StatelessWidget {
     required this.user,
     required this.portrait,
     this.onEdit,
-    this.frameId,
-    this.frameBadge,
     super.key,
   });
   final AuthUser user;
   final ProfilePortrait portrait;
   final VoidCallback? onEdit;
-  final String? frameId;
-  final BadgeDefinition? frameBadge;
 
   @override
   Widget build(BuildContext context) => SizedBox.square(
@@ -56,11 +50,7 @@ class ProfileAvatar extends StatelessWidget {
             ),
             child: Padding(
               padding: const EdgeInsets.all(2),
-              child: BadgeAvatarFrame(
-                frameId: frameId,
-                badge: frameBadge,
-                child: ProfilePicture(user: user, portrait: portrait, size: 68),
-              ),
+              child: ProfilePicture(user: user, portrait: portrait, size: 68),
             ),
           ),
         ),

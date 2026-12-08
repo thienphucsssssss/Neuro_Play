@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_tri_tue/badges/badge_collection_screen.dart';
@@ -8,6 +9,7 @@ import 'package:game_tri_tue/badges/badge_icon.dart';
 import 'package:game_tri_tue/badges/badge_level_up_screen.dart';
 import 'package:game_tri_tue/badges/badge_models.dart';
 import 'package:game_tri_tue/badges/badge_profile_section.dart';
+import 'package:game_tri_tue/badges/badge_widgets.dart';
 import 'package:game_tri_tue/core/neuro_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -77,20 +79,25 @@ const _goldAward = BadgePendingAward(
   frameId: 'never_tired',
 );
 
-BadgeSnapshot _snapshot({List<BadgeProgress> progress = const []}) =>
-    BadgeSnapshot(
-      catalogVersion: 1,
-      catalog: const [_playtime, _streak, _days, _disabled, _record],
-      progress: progress,
-      badgeXp: 0,
-      pending: const [_goldAward],
-      backfillNotice: const BadgeBackfillNotice(
-        eventId: 'backfill-1',
-        count: 2,
-      ),
-      syncedAt: DateTime.utc(2026, 12, 7),
-      equippedFrameId: 'never_tired',
-    );
+BadgeSnapshot _snapshot({
+  List<BadgeProgress> progress = const [],
+  List<BadgeDefinition> catalog = const [
+    _playtime,
+    _streak,
+    _days,
+    _disabled,
+    _record,
+  ],
+}) => BadgeSnapshot(
+  catalogVersion: 1,
+  catalog: catalog,
+  progress: progress,
+  badgeXp: 0,
+  pending: const [_goldAward],
+  backfillNotice: const BadgeBackfillNotice(eventId: 'backfill-1', count: 2),
+  syncedAt: DateTime.utc(2026, 12, 7),
+  equippedFrameId: 'never_tired',
+);
 
 void _surface(WidgetTester tester, Size size) {
   tester.view
@@ -114,6 +121,15 @@ Widget _app(Widget child, {double scale = 1, bool reducedMotion = false}) =>
     );
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async {
+    final font = FontLoader('Source Sans 3');
+    for (final weight in ['Regular', 'Medium', 'SemiBold', 'Bold']) {
+      font.addFont(rootBundle.load('assets/fonts/SourceSans3-$weight.ttf'));
+    }
+    await font.load();
+  });
+
   test('snapshot JSON preserves thresholds, claim state and timestamps', () {
     final timestamp = DateTime.utc(2026, 12, 6, 14);
     final original = _snapshot(
@@ -216,6 +232,73 @@ void main() {
   });
 
   testWidgets(
+    'Profile shows full names for three default or ranked badges at large text',
+    (tester) async {
+      _surface(tester, const Size(360, 740));
+      final lightning = BadgeDefinition.fromJson({
+        ..._disabled.toJson(),
+        'enabled': true,
+      });
+      final longName = BadgeDefinition.fromJson({
+        ..._days.toJson(),
+        'id': 'sudoku_medium',
+        'nameVi': 'Tướng Quân Trung Nguyên',
+      });
+      final catalog = [_playtime, _streak, _days, lightning, longName];
+
+      for (final width in [360.0, 390.0]) {
+        tester.view.physicalSize = Size(width, 740);
+        for (final (scale, ranked) in [
+          (1.0, false),
+          (1.5, false),
+          (1.5, true),
+        ]) {
+          final snapshot = _snapshot(
+            catalog: catalog,
+            progress: ranked
+                ? const [BadgeProgress(badgeId: 'sudoku_medium', value: 2)]
+                : const [],
+          );
+          await tester.pumpWidget(
+            _app(
+              Scaffold(
+                body: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: BadgeProfileSection(
+                    snapshot: snapshot,
+                    onSeeAll: () {},
+                    onBadgeTap: (_) {},
+                  ),
+                ),
+              ),
+              scale: scale,
+            ),
+          );
+
+          expect(find.byType(BadgeIcon), findsNWidgets(3));
+          expect(find.text(_days.nameVi), findsNothing);
+          for (final badge in [
+            _playtime,
+            _streak,
+            ranked ? longName : lightning,
+          ]) {
+            final label = find.text(badge.nameVi);
+            final text = tester.widget<Text>(label);
+            expect(text.maxLines, lessThanOrEqualTo(3));
+            final paragraph = tester.renderObject<RenderParagraph>(label);
+            expect(
+              paragraph.didExceedMaxLines,
+              isFalse,
+              reason: '${badge.nameVi} at $width dp and ${scale * 100}%',
+            );
+          }
+          expect(tester.takeException(), isNull);
+        }
+      }
+    },
+  );
+
+  testWidgets(
     'Collection filters group and accented or unaccented text without changing totals',
     (tester) async {
       _surface(tester, const Size(360, 740));
@@ -298,6 +381,75 @@ void main() {
     },
   );
 
+  testWidgets('Collection lays out full-size icons and 13sp labels', (
+    tester,
+  ) async {
+    _surface(tester, const Size(360, 740));
+    final quest = BadgeDefinition.fromJson({
+      ..._days.toJson(),
+      'id': 'quest_warrior',
+      'nameVi': 'Kỵ Sĩ Sứ Mệnh',
+    });
+    final snapshot = _snapshot(
+      catalog: [_playtime, _streak, _days, quest],
+      progress: const [
+        BadgeProgress(badgeId: 'never_tired', value: 180, tier: 2),
+      ],
+    );
+    for (final (width, scale, iconSize, columns) in [
+      (360.0, 1.0, 72.0, 3),
+      (390.0, 1.0, 84.0, 3),
+      (390.0, 1.3, 84.0, 2),
+      (360.0, 1.5, 72.0, 2),
+    ]) {
+      tester.view.physicalSize = Size(width, 740);
+      await tester.pumpWidget(
+        _app(
+          BadgeCollectionScreen(
+            snapshot: snapshot,
+            onBadgeTap: (_) {},
+            onRefresh: () async {},
+          ),
+          scale: scale,
+        ),
+      );
+      final first = find.byKey(ValueKey(_playtime.id));
+      final secondRow = find.byKey(
+        ValueKey(columns == 3 ? quest.id : _days.id),
+      );
+      final emblem = find.descendant(
+        of: first,
+        matching: find.byType(BadgeIcon),
+      );
+      expect(tester.getSize(emblem), Size.square(iconSize));
+      final label = find.text(_playtime.nameVi);
+      final paragraph = tester.renderObject<RenderParagraph>(label);
+      expect(paragraph.text.style?.fontSize, 13);
+      expect(paragraph.textScaler.scale(13), closeTo(13 * scale, 0.01));
+      final transform = paragraph.getTransformTo(null);
+      expect(transform.entry(0, 0), 1);
+      expect(transform.entry(1, 1), 1);
+      expect(tester.getTopLeft(secondRow).dx, tester.getTopLeft(first).dx);
+      expect(
+        tester.getTopLeft(secondRow).dy - tester.getBottomLeft(first).dy,
+        closeTo(22, 0.01),
+      );
+      final firstStatus = find.descendant(
+        of: first,
+        matching: find.byType(BadgeTierStatus),
+      );
+      final nextEmblem = find.descendant(
+        of: secondRow,
+        matching: find.byType(BadgeIcon),
+      );
+      expect(
+        tester.getTopLeft(nextEmblem).dy - tester.getBottomLeft(firstStatus).dy,
+        closeTo(22, 3),
+      );
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('Collection without cached data exposes retry', (tester) async {
     var refreshed = 0;
     await tester.pumpWidget(
@@ -376,6 +528,114 @@ void main() {
       await tester.tap(find.text('Chia sẻ'));
       expect(shares, 1);
       semantics.dispose();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('Rubik detail keeps the personal best through gold', (
+    tester,
+  ) async {
+    _surface(tester, const Size(390, 840));
+    for (final (seconds, tier, expected) in [
+      (125, 1, 'Kỷ lục của bạn: 02:05'),
+      (90, 3, 'Kỷ lục của bạn: 01:30'),
+    ]) {
+      await tester.pumpWidget(
+        _app(
+          BadgeDetailScreen(
+            badge: _record,
+            progress: BadgeProgress(
+              badgeId: _record.id,
+              value: seconds,
+              tier: tier,
+            ),
+            onPlay: () {},
+            onShare: () {},
+          ),
+        ),
+      );
+      expect(find.text(expected).hitTestable(), findsOneWidget);
+      final tierLabel = tester.widget<Text>(
+        find.text(tier == 3 ? 'Cấp Vàng' : 'Cấp Đồng'),
+      );
+      expect(tierLabel.style?.fontSize, 15);
+      expect(tester.widget<Text>(find.text('+20 XP')).style?.fontSize, 13);
+    }
+  });
+
+  testWidgets('Level up keeps the claim close to its rewards in portrait', (
+    tester,
+  ) async {
+    _surface(tester, const Size(390, 844));
+    await tester.pumpWidget(
+      _app(
+        BadgeLevelUpScreen(
+          badge: _playtime,
+          award: _goldAward,
+          onClaim: () async => true,
+          onDefer: () async {},
+          onViewBadge: () async {},
+        ),
+        reducedMotion: true,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Khung avatar vàng'), findsNothing);
+    final reward = find.text('+120 XP');
+    final claim = find.widgetWithText(FilledButton, 'Nhận thưởng');
+    expect(reward.hitTestable(), findsOneWidget);
+    final gap = tester.getTopLeft(claim).dy - tester.getBottomLeft(reward).dy;
+    expect(gap, inInclusiveRange(8, 32));
+    expect(tester.widget<Text>(find.text('Đồng → Vàng')).style?.fontSize, 15);
+    expect(tester.widget<Text>(reward).style?.fontSize, 13);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'Level up paints a halo outside the emblem during reduced motion',
+    (tester) async {
+      _surface(tester, const Size(390, 844));
+      const frame = Duration(milliseconds: 1600);
+      final screen = BadgeLevelUpScreen(
+        badge: _playtime,
+        award: _goldAward,
+        onClaim: () async => true,
+        onDefer: () async {},
+        onViewBadge: () async {},
+      );
+      final emblem = find.byType(BadgeIcon);
+      final halo = find
+          .ancestor(
+            of: emblem,
+            matching: find.byWidgetPredicate((widget) {
+              return widget is DecoratedBox &&
+                  widget.decoration is BoxDecoration &&
+                  (widget.decoration as BoxDecoration).shape == BoxShape.circle;
+            }),
+          )
+          .first;
+
+      Color glowColor() {
+        final decoration =
+            tester.widget<DecoratedBox>(halo).decoration as BoxDecoration;
+        return (decoration.gradient! as RadialGradient).colors[1];
+      }
+
+      await tester.pumpWidget(_app(screen));
+      expect(
+        tester.getSize(halo).width - tester.getSize(emblem).width,
+        greaterThanOrEqualTo(48),
+      );
+      final startingGlow = glowColor();
+      await tester.pump();
+      await tester.pump(frame);
+      expect(glowColor().a, greaterThan(startingGlow.a));
+
+      await tester.pumpWidget(_app(screen, reducedMotion: true));
+      final reducedGlow = glowColor();
+      expect(reducedGlow.a, greaterThan(0.3));
+      await tester.pump(frame);
+      expect(glowColor(), reducedGlow);
       expect(tester.takeException(), isNull);
     },
   );

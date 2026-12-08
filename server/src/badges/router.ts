@@ -3,12 +3,13 @@ import type { ErrorRequestHandler, RequestHandler } from 'express';
 import type { Pool } from 'mysql2/promise';
 import type { UserProfile } from '../auth/live-session.ts';
 import { record } from '../chat/input.ts';
-import { badgeCatalog } from './catalog.ts';
-import { BadgeRequestError, claimBadgeReward, equipBadgeFrame, refreshBadgeAccount, updateBadgePresentation } from './service.ts';
+import {
+  BadgeRequestError, claimBadgeReward, equipBadgeFrame, refreshBadgeAccount, replaceBadgeShowcase, updateBadgePresentation,
+} from './service.ts';
+import { enabledBadgeById } from './showcase.ts';
 
 const invalid = { error: 'Yêu cầu huy hiệu không hợp lệ.' };
 const eventIdFormat = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const enabledBadgeIds = new Set(badgeCatalog.filter((badge) => badge.enabled).map((badge) => badge.id));
 
 function eventIdFrom(body: unknown) {
   return record(body) && typeof body.eventId === 'string' && eventIdFormat.test(body.eventId)
@@ -31,6 +32,17 @@ export function createBadgesRouter(pool: Pool, authenticate: RequestHandler) {
     return response.json(await refreshBadgeAccount(pool, user.id));
   });
 
+  router.put('/me/showcase', async (request, response) => {
+    const badgeIds: unknown = request.body?.badgeIds;
+    if (!onlyFields(request.body, ['badgeIds']) || !Array.isArray(badgeIds) || badgeIds.length > 3 ||
+      !badgeIds.every((id): id is string => typeof id === 'string' && enabledBadgeById.has(id)) ||
+      new Set(badgeIds).size !== badgeIds.length) {
+      return response.status(400).json(invalid);
+    }
+    const user: UserProfile = response.locals.user;
+    return response.json(await replaceBadgeShowcase(pool, user.id, badgeIds));
+  });
+
   router.post('/me/claims', async (request, response) => {
     const eventId = eventIdFrom(request.body);
     if (!eventId || !onlyFields(request.body, ['eventId'])) return response.status(400).json(invalid);
@@ -51,7 +63,7 @@ export function createBadgesRouter(pool: Pool, authenticate: RequestHandler) {
 
   router.patch('/me/frame', async (request, response) => {
     const badgeId: unknown = request.body?.badgeId;
-    if (!onlyFields(request.body, ['badgeId']) || (badgeId !== null && (typeof badgeId !== 'string' || !enabledBadgeIds.has(badgeId)))) {
+    if (!onlyFields(request.body, ['badgeId']) || (badgeId !== null && (typeof badgeId !== 'string' || !enabledBadgeById.has(badgeId)))) {
       return response.status(400).json(invalid);
     }
     const user: UserProfile = response.locals.user;

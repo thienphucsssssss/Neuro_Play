@@ -284,29 +284,24 @@ class _GameHomeState extends State<GameHome> {
     _badgePresentationOpen = true;
     String? playTarget;
     try {
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          fullscreenDialog: true,
-          builder: (routeContext) => BadgeLevelUpScreen(
-            badge: badge,
-            award: award,
-            onClaim: () => badges.claim(award.eventId),
-            onDefer: () => badges.defer(award.eventId),
-            onViewBadge: () async {
-              playTarget = await openBadgeDetail(
-                routeContext,
-                badges,
-                badge,
-                backLabel: 'Lên cấp huy hiệu',
-              );
-              if (playTarget != null && routeContext.mounted) {
-                await badges.defer(award.eventId);
-                if (routeContext.mounted) Navigator.of(routeContext).pop();
-              }
-            },
-          ),
+      final route = MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (routeContext) => BadgeLevelUpScreen(
+          badge: badge,
+          award: award,
+          onClaim: () => badges.claim(award.eventId),
+          onDefer: () => badges.defer(award.eventId),
+          onViewBadge: () async {
+            playTarget = await openBadgeDetail(routeContext, badges, badge);
+            if (playTarget != null && routeContext.mounted) {
+              await badges.defer(award.eventId);
+              if (routeContext.mounted) Navigator.of(routeContext).pop();
+            }
+          },
         ),
       );
+      await Navigator.of(context).push(route);
+      await route.completed;
     } finally {
       _badgePresentationOpen = false;
     }
@@ -966,7 +961,7 @@ class _GameLibrary extends StatelessWidget {
               skill: 'Tư duy không gian',
               metric: switch (puzzle?.bestScore) {
                 final score? => 'Cao nhất · ${scoreNumber(score)} điểm',
-                _ when snapshot.hasData => 'Chưa có điểm xếp hạng',
+                _ when snapshot.hasData => 'Chưa có điểm',
                 _ => dataUnavailable,
               },
               accent: NeuroTheme.sliding,
@@ -1051,7 +1046,7 @@ class _GameTile extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 5, 10, 12),
+          padding: const EdgeInsets.fromLTRB(10, 5, 10, 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -1069,7 +1064,7 @@ class _GameTile extends StatelessWidget {
               const SizedBox(height: 2),
               Text(
                 metric,
-                style: type.bodyLarge?.copyWith(
+                style: type.bodyMedium?.copyWith(
                   color: accent,
                   fontWeight: FontWeight.w600,
                   height: 1.3,

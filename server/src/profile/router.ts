@@ -2,9 +2,10 @@ import express from 'express';
 import type { ErrorRequestHandler, RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { decode, encode } from 'jpeg-js';
-import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
+import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import type { UserProfile } from '../auth/live-session.ts';
 import { normalizeDisplayName } from '../auth/input.ts';
+import { markBadgeDirty } from '../badges/dirty.ts';
 import { record } from '../chat/input.ts';
 import { transact } from '../config/transaction.ts';
 import { periodStart } from '../scores/query.ts';
@@ -154,6 +155,15 @@ export function createProfileRouter(pool: Pool, authenticate: RequestHandler) {
           `INSERT INTO profile_preferences (user_id) VALUES (CAST(? AS UNSIGNED))
            ON DUPLICATE KEY UPDATE user_id = profile_preferences.user_id`, [user.id],
         );
+        if (update.weeklyGoal !== undefined) {
+          const [history] = await connection.execute<ResultSetHeader>(
+            `INSERT INTO badge_weekly_goal_history (user_id, goal)
+             SELECT user_id, ? FROM profile_preferences
+             WHERE user_id = CAST(? AS UNSIGNED) AND NOT (weekly_goal <=> ?)`,
+            [update.weeklyGoal, user.id, update.weeklyGoal],
+          );
+          if (history.affectedRows) await markBadgeDirty(connection, user.id);
+        }
         await connection.execute(
           `UPDATE profile_preferences SET avatar_character = IF(?, ?, avatar_character),
             avatar_jpeg = IF(?, ?, avatar_jpeg), weekly_goal = COALESCE(?, weekly_goal),

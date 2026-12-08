@@ -1,8 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_tri_tue/auth/auth_controller.dart';
 import 'package:game_tri_tue/auth/auth_models.dart';
+import 'package:game_tri_tue/badges/badge_controller.dart';
+import 'package:game_tri_tue/badges/badge_models.dart';
+import 'package:game_tri_tue/badges/badge_showcase.dart';
+import 'package:game_tri_tue/core/daily_progress.dart';
 import 'package:game_tri_tue/core/neuro_theme.dart';
 import 'package:game_tri_tue/games/caro/caro_board.dart';
 import 'package:game_tri_tue/scores/caro_leaderboard_api.dart';
@@ -15,6 +20,144 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 void main() {
+  testWidgets(
+    'profile shows the new badge collection without a legacy section',
+    (tester) async {
+      final auth = await _authenticate();
+      addTearDown(auth.dispose);
+      final controller = BadgeController(
+        userId: auth.user!.id,
+        api: _BadgeFixture(),
+        authorize: auth.requestWithSession,
+      );
+      addTearDown(controller.dispose);
+      final daily = DailyProgressController(
+        () async => DailyProgress.fromJson({
+          'localDate': '2026-12-07',
+          'syncedAt': '2026-12-07T10:00:00Z',
+          'streak': 1,
+          'longestStreak': 1,
+          'tasks': [],
+          'badges': [
+            {
+              'code': 'first-day',
+              'progress': 1,
+              'target': 1,
+              'earnedOn': '2026-12-07',
+            },
+          ],
+        }),
+      );
+      addTearDown(daily.dispose);
+
+      await tester.pumpWidget(
+        _page(
+          auth,
+          ProfilePane(
+            api: _Competition(),
+            active: true,
+            badges: controller,
+            progress: daily,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Xem tất cả'), findsOneWidget);
+      expect(find.text('Thành tích trước đây'), findsNothing);
+    },
+  );
+
+  testWidgets('profile edits and inspects the selected badge showcase', (
+    tester,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final semantics = tester.ensureSemantics();
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 740);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    final auth = await _authenticate();
+    addTearDown(auth.dispose);
+    final api = _BadgeFixture();
+    final controller = BadgeController(
+      userId: auth.user!.id,
+      api: api,
+      authorize: auth.requestWithSession,
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      _page(
+        auth,
+        ProfilePane(api: _Competition(), active: true, badges: controller),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Trang trí huy hiệu'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ListTile, 'Chưa mở khóa'), findsNothing);
+    await tester.tap(
+      find.widgetWithText(ListTile, 'Danh hiệu có tên dài để kiểm tra bố cục'),
+    );
+    await tester.pumpAndSettle();
+    final streakChoice = find.widgetWithText(ListTile, 'Chuyên cần');
+    final editorList = find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.byType(Scrollable),
+    );
+    await tester.dragUntilVisible(
+      streakChoice.hitTestable(),
+      editorList,
+      const Offset(0, -80),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(streakChoice.hitTestable());
+    await tester.pumpAndSettle();
+    tester.state<ScrollableState>(editorList).position.jumpTo(0);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Đưa Chuyên cần sang trái'));
+    await tester.pumpAndSettle();
+
+    api.failSave = true;
+    await tester.tap(find.text('Lưu').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Chưa lưu được huy hiệu. Hãy thử lại.'), findsOneWidget);
+    api.failSave = false;
+    await tester.tap(find.text('Lưu').hitTestable());
+    await tester.pumpAndSettle();
+    expect(api.savedIds, ['streak', 'long']);
+    final strip = find.byType(BadgeShowcaseStrip);
+    final announce = find.bySemanticsLabel(
+      RegExp('Huy hiệu trưng bày.*Chuyên cần'),
+    );
+    expect(announce, findsOneWidget);
+    await tester.tap(announce);
+    await tester.pumpAndSettle();
+    expect(find.text('Cấp Bạc'), findsOneWidget);
+    expect(find.text('Cấp Vàng'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Trang trí huy hiệu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Bỏ Chuyên cần'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byTooltip('Bỏ Danh hiệu có tên dài để kiểm tra bố cục'),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lưu').hitTestable());
+    await tester.pumpAndSettle();
+    expect(api.savedIds, isEmpty);
+    expect(strip, findsNothing);
+    expect(tester.takeException(), isNull);
+    semantics.dispose();
+  });
+
   test('new filters discard a late response and later pages deduplicate displayed rows', () async {
     final old = Completer<_Page>();
     var calls = 0;
@@ -438,6 +581,65 @@ void main() {
       expect(find.text('Tuần trước'), findsNothing);
     },
   );
+}
+
+class _BadgeFixture extends Fake implements BadgeApi {
+  static const _longName = 'Danh hiệu có tên dài để kiểm tra bố cục';
+  static const _names = {
+    'long': _longName,
+    'streak': 'Chuyên cần',
+    'locked': 'Chưa mở khóa',
+  };
+  bool failSave = false;
+  List<String> savedIds = [];
+
+  Map<String, Object> _entry(String id) => {
+    'badgeId': id,
+    'nameVi': _names[id]!,
+    'icon': 'flame',
+    'tier': id == 'long' ? 3 : 2,
+  };
+
+  @override
+  Future<BadgeSnapshot> badgeSnapshot(String token) async =>
+      BadgeSnapshot.fromJson({
+        'catalogVersion': 1,
+        'catalog': [
+          for (final (id, name) in _names.entries.map(
+            (entry) => (entry.key, entry.value),
+          ))
+            BadgeDefinition(
+              id: id,
+              nameVi: name,
+              group: BadgeGroup.dedication,
+              icon: 'flame',
+              metricKey: id,
+              thresholds: [1, 2, 3],
+              unit: 'lần',
+              descriptionVi: name,
+              ctaTarget: 'sudoku',
+            ).toJson(),
+        ],
+        'progress': [
+          const BadgeProgress(badgeId: 'long', tier: 3).toJson(),
+          const BadgeProgress(badgeId: 'streak', tier: 2).toJson(),
+        ],
+        'badgeXp': 0,
+        'pending': [],
+        'syncedAt': '2026-12-07T10:00:00Z',
+        'equippedFrameId': 'long',
+        'showcase': savedIds.map(_entry).toList(),
+      });
+
+  @override
+  Future<List<BadgeShowcaseEntry>> saveBadgeShowcase(
+    String token,
+    List<String> badgeIds,
+  ) async {
+    if (failSave) throw const AuthRequestException('Mất kết nối');
+    savedIds = List.of(badgeIds);
+    return BadgeShowcaseEntry.listFromJson(savedIds.map(_entry).toList());
+  }
 }
 
 class _CaroRankingCompetition extends _FriendsCompetition

@@ -4,8 +4,10 @@ import { transact } from '../config/transaction.ts';
 import { badgeCatalog, evaluateTier, xpForTier } from './catalog.ts';
 import type { BadgeTier, EarnedBadgeTier } from './catalog.ts';
 import { createBadgeMetrics, readBadgeEvidence } from './read-metrics.ts';
+import { readBadgeShowcases } from './showcase.ts';
 
-const catalogVersion = 1;
+const catalogVersion = 2;
+const restoredBadges = new Set(['weekly_goal', 'lightning', 'eagle_eye', 'summit']);
 const enabledBadges = badgeCatalog.filter(({ enabled }) => enabled);
 const earnedTiers = [1, 2, 3] as const;
 
@@ -114,17 +116,24 @@ async function recordUnlock(db: PoolConnection, userId: string, event: Unlock) {
 }
 
 async function reconcile(db: PoolConnection, userId: string, account: Account | undefined) {
-  const [[dirty]] = await db.execute<RowDataPacket[]>(
-    'SELECT 1 FROM badge_dirty_accounts WHERE user_id = CAST(? AS UNSIGNED)', [userId],
+  const asOf = Date.now();
+  const [[work]] = await db.execute<(RowDataPacket & { dirty: number; dueAt: Date | null })[]>(
+    `SELECT d.user_id IS NOT NULL AS dirty, w.due_at AS dueAt
+     FROM (SELECT CAST(? AS UNSIGNED) AS user_id) u
+     LEFT JOIN badge_dirty_accounts d ON d.user_id = u.user_id
+     LEFT JOIN badge_weekly_goal_due w ON w.user_id = u.user_id`, [userId],
   );
-  if (account && !dirty) return;
-  const [[rollout]] = await db.execute<(RowDataPacket & { cutoffAt: Date })[]>(
-    'SELECT cutoff_at AS cutoffAt FROM badge_rollout WHERE id = 1',
+  const dueAt = work.dueAt?.getTime() ?? null;
+  if (account && !work.dirty && (dueAt === null || dueAt > asOf)) return;
+  const [[rollout]] = await db.execute<(RowDataPacket & { cutoffAt: Date; restoredAt: Date })[]>(
+    `SELECT r.cutoff_at AS cutoffAt, a.cutoff_at AS restoredAt
+     FROM badge_rollout r JOIN badge_catalog_activations a ON a.version = ? WHERE r.id = 1`,
+    [catalogVersion],
   );
   if (!rollout) throw new Error('Badge rollout has no cutoff.');
 
   const progress = await readProgress(db, userId);
-  const evidence = await readBadgeEvidence(db, userId);
+  const { evidence, nextCutoff } = await readBadgeEvidence(db, userId, asOf);
   const metrics = createBadgeMetrics();
   const tiers = new Map(enabledBadges.map(({ id }) => [id, progress.get(id)?.tier ?? 0]));
   const historicalBadges = new Set<string>();
@@ -137,10 +146,11 @@ async function reconcile(db: PoolConnection, userId: string, account: Account | 
       if (previousTier === 3) continue;
       const tier = evaluateTier(definition, metrics.value(definition.metricKey));
       if (tier <= previousTier || tier === 0) continue;
-      const historical = source.at < rollout.cutoffAt.getTime();
+      const cutoff = restoredBadges.has(badgeId) ? rollout.restoredAt : rollout.cutoffAt;
+      const historical = source.at < cutoff.getTime();
       tiers.set(badgeId, tier);
       unlocks.push({ badgeId, sourceKey: source.key, at: new Date(source.at), previousTier, tier, historical });
-      if (historical) historicalBadges.add(badgeId);
+      if (historical && previousTier === 0) historicalBadges.add(badgeId);
     }
   }
 
@@ -174,12 +184,23 @@ async function reconcile(db: PoolConnection, userId: string, account: Account | 
   if (historicalBadges.size) {
     await db.execute(
       `INSERT INTO badge_backfill_notices (user_id, event_id, badge_count)
-       VALUES (CAST(? AS UNSIGNED), ?, ?)
-       ON DUPLICATE KEY UPDATE badge_count = badge_backfill_notices.badge_count`,
+       VALUES (CAST(? AS UNSIGNED), ?, ?) AS incoming
+       ON DUPLICATE KEY UPDATE
+         event_id = IF(badge_backfill_notices.acknowledged_at IS NULL, badge_backfill_notices.event_id, incoming.event_id),
+         badge_count = incoming.badge_count + IF(badge_backfill_notices.acknowledged_at IS NULL, badge_backfill_notices.badge_count, 0),
+         acknowledged_at = NULL`,
       [userId, randomUUID(), historicalBadges.size],
     );
   }
-  if (dirty) await db.execute('DELETE FROM badge_dirty_accounts WHERE user_id = CAST(? AS UNSIGNED)', [userId]);
+  if (nextCutoff !== null && nextCutoff !== dueAt) {
+    await db.execute(
+      `INSERT INTO badge_weekly_goal_due (user_id, due_at) VALUES (CAST(? AS UNSIGNED), ?) AS next_week
+       ON DUPLICATE KEY UPDATE due_at = next_week.due_at`, [userId, new Date(nextCutoff)],
+    );
+  } else if (nextCutoff === null && dueAt !== null) {
+    await db.execute('DELETE FROM badge_weekly_goal_due WHERE user_id = CAST(? AS UNSIGNED)', [userId]);
+  }
+  if (work.dirty) await db.execute('DELETE FROM badge_dirty_accounts WHERE user_id = CAST(? AS UNSIGNED)', [userId]);
 }
 
 function frameIdFor(badgeId: string, tier: BadgeTier) {
@@ -201,6 +222,7 @@ async function snapshot(db: PoolConnection, userId: string, account: Account) {
     `SELECT event_id AS eventId, badge_count AS count FROM badge_backfill_notices
      WHERE user_id = CAST(? AS UNSIGNED) AND acknowledged_at IS NULL`, [userId],
   );
+  const showcases = await readBadgeShowcases(db, [userId]);
   return {
     catalogVersion,
     catalog: badgeCatalog,
@@ -221,6 +243,7 @@ async function snapshot(db: PoolConnection, userId: string, account: Account) {
     backfillNotice: notice ? { eventId: notice.eventId, count: notice.count } : null,
     syncedAt: account.syncedAt.toISOString(),
     equippedFrameId: account.equippedFrameId,
+    showcase: showcases.get(userId) ?? [],
   };
 }
 
@@ -232,6 +255,27 @@ export function refreshBadgeAccount(pool: Pool, userId: string) {
   return badgeTransaction(pool, userId, async (db) => {
     await reconcile(db, userId, await readAccount(db, userId));
     return snapshot(db, userId, (await readAccount(db, userId))!);
+  });
+}
+
+export function replaceBadgeShowcase(pool: Pool, userId: string, badgeIds: readonly string[]) {
+  return badgeTransaction(pool, userId, async (db) => {
+    if (badgeIds.length) {
+      await reconcile(db, userId, await readAccount(db, userId));
+      const progress = await readProgress(db, userId);
+      if (badgeIds.some((id) => !progress.get(id)?.tier)) {
+        throw new BadgeRequestError(409, 'Bạn chưa mở khóa một huy hiệu đã chọn.');
+      }
+    }
+    await db.execute('DELETE FROM badge_showcase WHERE user_id = CAST(? AS UNSIGNED)', [userId]);
+    if (!badgeIds.length) return { showcase: [] };
+    await db.execute(
+      `INSERT INTO badge_showcase (user_id, slot, badge_id)
+       VALUES ${badgeIds.map(() => '(CAST(? AS UNSIGNED), ?, ?)').join(', ')}`,
+      badgeIds.flatMap((badgeId, index) => [userId, index + 1, badgeId]),
+    );
+    const showcases = await readBadgeShowcases(db, [userId]);
+    return { showcase: showcases.get(userId) ?? [] };
   });
 }
 

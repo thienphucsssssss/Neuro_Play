@@ -30,6 +30,7 @@ const rewardPath = '/api/rewards';
 const claimsPath = `${badgesPath}/claims`;
 const presentationsPath = `${badgesPath}/presentations`;
 const framePath = `${badgesPath}/frame`;
+const showcasePath = `${badgesPath}/showcase`;
 const recordId = 'rubik_record';
 
 async function startBadgeApi(context, migrationPath) {
@@ -109,6 +110,92 @@ function equip(request, accessToken, badgeId) {
   return request(framePath, { method: 'PATCH', accessToken, body: { badgeId } });
 }
 
+function showcase(request, accessToken, badgeIds) {
+  return request(showcasePath, { method: 'PUT', accessToken, body: { badgeIds } });
+}
+
+test('migration 015 leaves legacy frames private and showcases the current unlocked tier in slot order', async (context) => {
+  const { pool, request } = await startBadgeApi(context, 'showcase');
+  await applyMigrations(pool, 1, 14);
+  const { id, accessToken } = await registerBadgePlayer(request, account('showcase_legacy'));
+  const { accessToken: outsider } = await registerBadgePlayer(request, account('showcase_other'));
+  const finishedAt = new Date();
+  const legacyId = 'eagle_eye';
+  await pool.execute(
+    'INSERT INTO badge_accounts (user_id, synced_at, equipped_frame_id) VALUES (?, ?, ?)',
+    [id, finishedAt, legacyId],
+  );
+  await pool.execute('INSERT INTO badge_progress VALUES (?, ?, 2000, 3)', [id, legacyId]);
+  await pool.execute(
+    'INSERT INTO badge_tiers VALUES (?, ?, 1, ?, ?, 20), (?, ?, 2, ?, ?, 40), (?, ?, 3, ?, ?, 80)',
+    Array.from({ length: 3 }, () => [id, legacyId, finishedAt, finishedAt]).flat(),
+  );
+
+  await applyMigrations(pool, 15, 15);
+  const migrated = await readBadges(request, accessToken);
+  assert.deepEqual(migrated.showcase, []);
+  assert.equal(migrated.equippedFrameId, legacyId);
+  assert.equal(migrated.badgeXp, 140);
+  assert.deepEqual(progress(migrated, legacyId).claimedTiers, [1, 2, 3]);
+  assert.equal((await showcase(request, undefined, [])).status, 401);
+  assert.equal((await showcase(request, outsider, [legacyId])).status, 409);
+  for (const badgeIds of [null, [recordId, recordId], [recordId, 2], ['champion'], ['unknown'],
+    [legacyId, recordId, 'flawless', 'rubik_speed']]) {
+    assert.equal((await showcase(request, accessToken, badgeIds)).status, 400);
+  }
+  assert.equal((await request(showcasePath, {
+    method: 'PUT', accessToken, body: { badgeIds: [], tier: 3 },
+  })).status, 400);
+
+  await (await prepareRubikFinish(pool, request, accessToken))(120);
+  const chosenIds = [recordId, legacyId];
+  const saved = await json(showcase(request, accessToken, chosenIds));
+  function publicBadge(badgeId, tier) {
+    const { nameVi, icon } = migrated.catalog.find(item => item.id === badgeId);
+    return { badgeId, nameVi, icon, tier };
+  }
+  assert.deepEqual(saved, { showcase: [publicBadge(recordId, 2), publicBadge(legacyId, 3)] });
+  assert.deepEqual(await json(showcase(request, accessToken, chosenIds)), saved);
+  await applyMigrations(pool, 15, 15);
+  assert.deepEqual((await readBadges(request, accessToken)).showcase, saved.showcase);
+  assert.equal((await showcase(request, accessToken, ['flawless'])).status, 409);
+  assert.deepEqual((await readBadges(request, accessToken)).showcase, saved.showcase);
+  const [slots] = await pool.execute(
+    'SELECT slot, badge_id AS badgeId FROM badge_showcase WHERE user_id = ? ORDER BY slot', [id],
+  );
+  assert.deepEqual(slots, [{ slot: 1, badgeId: recordId }, { slot: 2, badgeId: legacyId }]);
+  const insertSlot = (slot, badgeId) => pool.execute(
+    'INSERT INTO badge_showcase (user_id, slot, badge_id) VALUES (?, ?, ?)', [id, slot, badgeId],
+  );
+  await assert.rejects(insertSlot(1, recordId), { code: 'ER_DUP_ENTRY' });
+  await assert.rejects(insertSlot(3, recordId), { code: 'ER_DUP_ENTRY' });
+  await assert.rejects(insertSlot(4, recordId), { code: 'ER_CHECK_CONSTRAINT_VIOLATED' });
+
+  const reordered = await json(showcase(request, accessToken, [...chosenIds].reverse()));
+  assert.deepEqual(reordered.showcase, [...saved.showcase].reverse());
+  await (await prepareRubikFinish(pool, request, accessToken))(90);
+  const upgraded = await readBadges(request, accessToken);
+  assert.deepEqual(upgraded.showcase, [publicBadge(legacyId, 3), publicBadge(recordId, 3)]);
+  assert.deepEqual(progress(upgraded).claimedTiers, []);
+  assert.equal(upgraded.badgeXp, 140);
+
+  await (await prepareRubikFinish(pool, request, accessToken))(100);
+  const shorter = { showcase: [publicBadge(legacyId, 3)] };
+  const full = { showcase: [publicBadge('rubik_speed', 1), publicBadge(recordId, 3), publicBadge(legacyId, 3)] };
+  assert.deepEqual(await Promise.all([
+    json(showcase(request, accessToken, shorter.showcase.map(({ badgeId }) => badgeId))),
+    json(showcase(request, accessToken, full.showcase.map(({ badgeId }) => badgeId))),
+  ]), [shorter, full]);
+  const afterConcurrent = (await readBadges(request, accessToken)).showcase;
+  assert.ok([shorter, full].some(({ showcase: entries }) =>
+    entries.length === afterConcurrent.length &&
+    entries.every(({ badgeId }, index) => badgeId === afterConcurrent[index].badgeId)));
+
+  assert.deepEqual(await json(showcase(request, accessToken, [])), { showcase: [] });
+  assert.deepEqual((await readBadges(request, accessToken)).showcase, []);
+  assert.deepEqual((await readBadges(request, outsider)).showcase, []);
+});
+
 test('fresh schema applies ordered migrations and keeps live badge rewards account scoped', async (context) => {
   const { pool, request } = await startBadgeApi(context, 'clean');
   await applyMigrations(pool);
@@ -123,10 +210,11 @@ test('fresh schema applies ordered migrations and keeps live badge rewards accou
   const initial = await readBadges(request, first);
   assert.ok(initial.catalogVersion);
   assert.equal(initial.catalog.length, 40);
-  assert.equal(initial.catalog.filter(item => item.enabled).length, 31);
+  assert.equal(initial.catalog.filter(item => item.enabled).length, 35);
   assert.equal(initial.badgeXp, 0);
   assert.equal(initial.backfillNotice, null);
   assert.equal(initial.equippedFrameId, null);
+  assert.deepEqual(initial.showcase, []);
   assert.deepEqual(initial.pending, []);
   assert.deepEqual(progress(initial), {
     badgeId: recordId, value: null, tier: 0, unlockedAt: {}, claimedTiers: [],
@@ -341,4 +429,104 @@ test('late evidence can add a tier on an existing source without duplicating eit
   assert.equal(settled.badgeXp, 60);
   assert.deepEqual(progress(settled, badgeId).claimedTiers, [1, 2]);
   assert.deepEqual(settled.pending, []);
+});
+
+test('migration 014 restores the four badges on a synced account and replays XP once', async (context) => {
+  const { pool, request } = await startBadgeApi(context, 'restore');
+  await applyMigrations(pool, 1, 13);
+  const { id, accessToken } = await registerBadgePlayer(request, account('badge_restore'));
+  const finishedAt = new Date(Date.now() - 86_400_000);
+  await pool.execute('UPDATE badge_rollout SET cutoff_at = ? WHERE id = 1', [new Date(finishedAt.getTime() - 1000)]);
+  await pool.execute('INSERT INTO badge_accounts (user_id, synced_at) VALUES (?, ?)', [id, finishedAt]);
+  await pool.execute('INSERT INTO badge_progress VALUES (?, ?, 180, 1)', [id, recordId]);
+  await pool.execute('INSERT INTO badge_tiers VALUES (?, ?, 1, ?, ?, 20)', [id, recordId, finishedAt, finishedAt]);
+  const acknowledgedId = '00000000-0000-0000-0000-000000000001';
+  await pool.execute('INSERT INTO badge_backfill_notices VALUES (?, ?, 1, ?)', [id, acknowledgedId, finishedAt]);
+  await pool.execute('INSERT INTO profile_preferences (user_id, weekly_goal) VALUES (?, 1)', [id]);
+  for (const [index, difficulty] of ['hard', 'hard', 'hard', 'easy', 'medium'].entries()) {
+    await seedCompletedRound(pool, id, {
+      game: 'sudoku', difficulty, duration: 150, finishedAt, mistakes: 1, score: index === 0 ? 1650 : 300,
+    });
+  }
+
+  await applyMigrations(pool, 14, 14);
+  await processBadgeWork(pool);
+  const [[{ tier }]] = await pool.query("SELECT tier FROM badge_progress WHERE user_id = ? AND badge_id = 'eagle_eye'", [id]);
+  assert.equal(tier, 2);
+  await applyMigrations(pool, 15, 15);
+  const restored = await readBadges(request, accessToken);
+  assert.equal(restored.catalogVersion, 2);
+  assert.equal(restored.badgeXp, 120);
+  assert.equal(restored.backfillNotice.count, 3);
+  assert.notEqual(restored.backfillNotice.eventId, acknowledgedId);
+  assert.deepEqual(progress(restored, 'lightning').claimedTiers, [1]);
+  assert.deepEqual(progress(restored, 'summit').claimedTiers, [1]);
+  assert.deepEqual(progress(restored, 'eagle_eye').claimedTiers, [1, 2]);
+  assert.equal(progress(restored, 'weekly_goal').value, 0);
+  assert.deepEqual(progress(restored).claimedTiers, [1]);
+  assert.deepEqual(restored.pending.map(event => event.badgeId), ['sudoku_speed']);
+
+  await present(request, accessToken, restored.backfillNotice.eventId, 'ackBackfill');
+  await applyMigrations(pool, 14, 14);
+  await processBadgeWork(pool);
+  const again = await readBadges(request, accessToken);
+  assert.equal(again.badgeXp, 120);
+  assert.equal(again.backfillNotice, null);
+  assert.deepEqual(again.progress, restored.progress);
+  assert.deepEqual(again.pending, restored.pending);
+
+  const [goals] = await pool.query('SELECT goal FROM badge_weekly_goal_history WHERE user_id = ?', [id]);
+  assert.deepEqual(goals.map(row => row.goal), [1]);
+});
+
+test('profile goal history and the weekly worker use the goal in force at a closed Vietnam week', async (context) => {
+  const { pool, request } = await startBadgeApi(context, 'weekly');
+  await applyMigrations(pool);
+  const { id, accessToken } = await registerBadgePlayer(request, account('badge_weekly'));
+  const profilePath = '/api/profile/me';
+  const changeGoal = weeklyGoal => json(request(profilePath, {
+    method: 'PATCH', accessToken, body: { weeklyGoal },
+  }));
+  assert.equal((await changeGoal(3)).weeklyGoal, 3);
+  assert.equal((await changeGoal(3)).weeklyGoal, 3);
+  assert.equal((await changeGoal(2)).weeklyGoal, 2);
+  assert.equal((await changeGoal(4)).weeklyGoal, 4);
+  const [history] = await pool.query(
+    'SELECT id, goal FROM badge_weekly_goal_history WHERE user_id = ? ORDER BY id', [id],
+  );
+  assert.deepEqual(history.map(row => row.goal), [3, 2, 4]);
+
+  const { weekStart, nextWeekAt } = await json(request(profilePath, { accessToken }));
+  const cutoff = new Date(weekStart);
+  const prior = milliseconds => new Date(cutoff.getTime() - milliseconds);
+  await pool.execute('UPDATE badge_weekly_goal_history SET changed_at = ? WHERE id = ?', [prior(2 * 86_400_000), history[0].id]);
+  await pool.execute('UPDATE badge_weekly_goal_history SET changed_at = ? WHERE id = ?', [prior(60_000), history[1].id]);
+  await pool.execute('UPDATE badge_catalog_activations SET cutoff_at = ? WHERE version = 2', [prior(86_400_000)]);
+  for (const finishedAt of [prior(30_000), prior(1), cutoff]) {
+    await seedCompletedRound(pool, id, { game: 'rubik', difficulty: 'medium', duration: 181, finishedAt });
+  }
+
+  // The due job must award a finished week even when its account has already synced and has no dirty flag.
+  await pool.execute('INSERT INTO badge_accounts (user_id, synced_at) VALUES (?, UTC_TIMESTAMP(3))', [id]);
+  await pool.execute('DELETE FROM badge_dirty_accounts WHERE user_id = ?', [id]);
+  await pool.execute('INSERT INTO badge_weekly_goal_due (user_id, due_at) VALUES (?, ?)', [id, cutoff]);
+  await processBadgeWork(pool);
+  const [[{ tier }]] = await pool.query("SELECT tier FROM badge_progress WHERE user_id = ? AND badge_id = 'weekly_goal'", [id]);
+  assert.equal(tier, 1);
+
+  const closed = await readBadges(request, accessToken);
+  assert.equal(progress(closed, 'weekly_goal').value, 1);
+  assert.deepEqual(progress(closed, 'weekly_goal').unlockedAt, { 1: weekStart });
+  const [earned] = closed.pending.filter(event => event.badgeId === 'weekly_goal');
+  assert.deepEqual([earned.tier, earned.xp], [1, 20]);
+  assert.equal((await json(claim(request, accessToken, earned.eventId))).badgeXp, 20);
+  await processBadgeWork(pool);
+  assert.equal((await readBadges(request, accessToken)).badgeXp, 20);
+
+  const current = await changeGoal(1);
+  assert.deepEqual(current.roundsByDay, [1, 0, 0, 0, 0, 0, 0]);
+  await processBadgeWork(pool);
+  const [[due]] = await pool.query('SELECT due_at FROM badge_weekly_goal_due WHERE user_id = ?', [id]);
+  assert.equal(due.due_at.toISOString(), nextWeekAt);
+  assert.equal(progress(await readBadges(request, accessToken), 'weekly_goal').value, 1);
 });

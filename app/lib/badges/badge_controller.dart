@@ -14,7 +14,10 @@ abstract interface class BadgeApi {
     String eventId,
     String action,
   );
-  Future<void> equipBadgeFrame(String token, String? badgeId);
+  Future<List<BadgeShowcaseEntry>> saveBadgeShowcase(
+    String token,
+    List<String> badgeIds,
+  );
 }
 
 typedef BadgeAuthorize = Future<T> Function<T>(
@@ -59,8 +62,7 @@ class BadgeController extends ChangeNotifier {
   bool _firstOnlineRead = true;
   bool _disposed = false;
   int _confirmedXp = 0;
-  String? _equippedOverride;
-  bool _hasEquippedOverride = false;
+  bool _savingShowcase = false;
 
   BadgeSnapshot? snapshot;
   bool isLoading = false;
@@ -69,8 +71,6 @@ class BadgeController extends ChangeNotifier {
   String get _key => _cacheKey(userId);
 
   int get badgeXp => math.max(_confirmedXp, snapshot?.badgeXp ?? 0);
-  String? get equippedFrameId =>
-      _hasEquippedOverride ? _equippedOverride : snapshot?.equippedFrameId;
 
   BadgePendingAward? get nextAward {
     if (isOffline || _firstOnlineRead) return null;
@@ -157,7 +157,6 @@ class BadgeController extends ChangeNotifier {
       }
       if (_disposed) return;
       snapshot = next;
-      _hasEquippedOverride = false;
       isOffline = false;
       await _persist();
     } catch (_) {
@@ -223,17 +222,24 @@ class BadgeController extends ChangeNotifier {
     }
   }
 
-  Future<bool> equipFrame(String? id) async {
+  Future<bool> saveShowcase(List<String> badgeIds) async {
+    if (_disposed || _savingShowcase || snapshot == null) return false;
+    _savingShowcase = true;
     try {
-      await _authorize((token) => _api.equipBadgeFrame(token, id));
+      final entries = await _authorize(
+        (token) => _api.saveBadgeShowcase(token, badgeIds),
+      );
+      // A refresh in flight can still contain the previous selection.
+      await _refreshing;
       if (_disposed) return false;
-      _equippedOverride = id;
-      _hasEquippedOverride = true;
+      snapshot = snapshot!.withShowcase(entries);
       notifyListeners();
-      await refresh();
+      await _persist();
       return true;
     } on Exception {
       return false;
+    } finally {
+      _savingShowcase = false;
     }
   }
 

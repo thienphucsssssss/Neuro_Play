@@ -2,6 +2,8 @@ import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { puzzleSize } from '../ranked/rules.ts';
 import type { Difficulty, RankedOutcome, ScoreGame } from '../ranked/rules.ts';
 import { badgeSpeedStandards } from './speed-standards.ts';
+import { evaluateWeeklyGoals } from './weekly-goal.ts';
+import type { WeeklyGoalEvent } from './weekly-goal.ts';
 
 type SourceTime = number | string;
 
@@ -23,12 +25,13 @@ interface GameRow extends RowDataPacket {
 type Evidence =
   | { type: 'game'; key: string; at: number; row: GameRow; multiplayer: boolean }
   | { type: 'checkin'; key: string; at: number; streak: number }
-  | { type: 'mission' | 'friend'; key: string; at: number };
+  | { type: 'mission' | 'friend'; key: string; at: number }
+  | WeeklyGoalEvent;
 
 const compareKeys = new Intl.Collator('en', { numeric: true }).compare;
 const vietnamOffset = 7 * 3_600_000;
 
-export async function readBadgeEvidence(connection: PoolConnection, userId: string): Promise<Evidence[]> {
+export async function readBadgeEvidence(connection: PoolConnection, userId: string, asOf: number) {
   const [games] = await connection.execute<GameRow[]>(
     `SELECT CAST(s.session_id AS CHAR) AS id, g.code AS game, s.difficulty, s.score,
             s.duration_sec AS durationSec, IF(g.code = 'sudoku', s.mistakes, NULL) AS mistakes,
@@ -70,8 +73,19 @@ export async function readBadgeEvidence(connection: PoolConnection, userId: stri
     `SELECT CAST(friend_user_id AS CHAR) AS id, UNIX_TIMESTAMP(first_accepted_at) * 1000 AS eventAt
      FROM badge_friend_history WHERE user_id = CAST(? AS UNSIGNED)`, [userId],
   );
+  const [goals] = await connection.execute<(RowDataPacket & { goal: number; changedAt: SourceTime })[]>(
+    `SELECT goal, UNIX_TIMESTAMP(changed_at) * 1000 AS changedAt FROM badge_weekly_goal_history
+     WHERE user_id = CAST(? AS UNSIGNED) ORDER BY changed_at, id`, [userId],
+  );
+  const soloRounds = games.map((row) => ({
+    type: 'game' as const, key: `score:${row.id}`, at: Number(row.confirmedAt), row, multiplayer: false,
+  }));
+  const { events, nextCutoff } = evaluateWeeklyGoals(
+    soloRounds, goals.map(({ goal, changedAt }) => ({ goal, at: Number(changedAt) })), asOf,
+  );
   const evidence: Evidence[] = [
-    ...games.map((row): Evidence => ({ type: 'game', key: `score:${row.id}`, at: Number(row.confirmedAt), row, multiplayer: false })),
+    ...soloRounds,
+    ...events,
     ...matches.map((row): Evidence => ({ type: 'game', key: `match:${row.id}`, at: Number(row.confirmedAt), row, multiplayer: true })),
     ...friends.map(({ id, eventAt }): Evidence => ({ type: 'friend', key: `friend:${id}`, at: Number(eventAt) })),
   ];
@@ -82,15 +96,16 @@ export async function readBadgeEvidence(connection: PoolConnection, userId: stri
       evidence.push({ type: 'mission', key, at: Number(eventAt) });
     }
   }
-  return evidence.sort((a, b) => a.at - b.at || compareKeys(a.key, b.key));
+  evidence.sort((a, b) => a.at - b.at || compareKeys(a.key, b.key));
+  return { evidence, nextCutoff };
 }
 
 // Replay confirmed evidence in order so a delayed synchronization keeps the milestone
 // for each original event, even when several events were waiting on the same account.
 export function createBadgeMetrics() {
   const values = {
-    never_tired: 0, enduring_flame: 0, comeback: 0, quest_warrior: 0, sunrise: 0,
-    flawless: 0, point_collector: 0, all_rounder: 0,
+    never_tired: 0, enduring_flame: 0, comeback: 0, quest_warrior: 0, weekly_goal: 0, sunrise: 0,
+    lightning: 0, flawless: 0, eagle_eye: 0, point_collector: 0, summit: 0, all_rounder: 0,
     sudoku_master: 0, sudoku_easy: 0, sudoku_medium: 0, sudoku_hard: 0, sudoku_speed: 0, sudoku_clean: 0,
     rubik_master: 0, rubik_speed: 0, rubik_record: null as number | null, rubik_marathon: 0, rubik_daily: 0,
     puzzle_master: 0, puzzle_4x4: 0, puzzle_fast: 0, puzzle_score: 0, puzzle_daily: 0,
@@ -113,7 +128,11 @@ export function createBadgeMetrics() {
     totalSeconds += duration;
     values.never_tired = Math.floor(totalSeconds / 60);
     values.point_collector += score ?? 0;
+    values.eagle_eye = Math.max(values.eagle_eye, score ?? 0);
     if (++games[game] === 10) values.all_rounder++;
+    const standard = game === 'sudoku' ? badgeSpeedStandards.sudoku[difficulty] : badgeSpeedStandards[game];
+    const fast = standard !== null && duration > 0 && duration < standard;
+    if (fast) values.lightning++;
 
     let day: string | null = null;
     if (row.finishedAt !== null) {
@@ -129,15 +148,16 @@ export function createBadgeMetrics() {
     if (game === 'sudoku') {
       values.sudoku_master++;
       values[`sudoku_${difficulty}`]++;
-      if (duration > 0 && duration < badgeSpeedStandards.sudoku[difficulty]) values.sudoku_speed++;
+      if (fast) values.sudoku_speed++;
+      if (difficulty === 'hard') values.summit++;
       if (mistakes === 0) {
         values.sudoku_clean++;
         values.flawless++;
       }
     } else if (game === 'rubik') {
       values.rubik_master++;
+      if (fast) values.rubik_speed++;
       if (duration > 0) {
-        if (duration < badgeSpeedStandards.rubik) values.rubik_speed++;
         values.rubik_record = Math.min(values.rubik_record ?? duration, duration);
       }
       rubikSeconds += duration;
@@ -146,13 +166,17 @@ export function createBadgeMetrics() {
       values.rubik_daily = rubikDays.size;
     } else if (game === 'puzzle') {
       values.puzzle_master++;
-      if ((row.puzzleCells ?? puzzleSize(difficulty) ** 2) === 16) values.puzzle_4x4++;
-      if (duration > 0 && duration < badgeSpeedStandards.puzzle) values.puzzle_fast++;
+      if ((row.puzzleCells ?? puzzleSize(difficulty) ** 2) === 16) {
+        values.puzzle_4x4++;
+        values.summit++;
+      }
+      if (fast) values.puzzle_fast++;
       values.puzzle_score = Math.max(values.puzzle_score, score ?? 0);
       if (day !== null) puzzleDays.add(day);
       values.puzzle_daily = puzzleDays.size;
     } else {
       if (multiplayer) values.caro_elo = Math.max(values.caro_elo, row.eloBefore ?? 0, row.eloAfter ?? 0);
+      if (!multiplayer && difficulty === 'hard' && outcome !== null && outcome !== 'solved') values.summit++;
       if (outcome === 'win') {
         values.caro_god++;
         if (multiplayer) values.caro_pvp++;
@@ -182,6 +206,9 @@ export function createBadgeMetrics() {
       }
       case 'mission':
         values.quest_warrior++;
+        break;
+      case 'weeklyGoal':
+        values.weekly_goal++;
         break;
       case 'friend':
         values.friend_circle++;

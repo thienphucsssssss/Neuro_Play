@@ -181,7 +181,7 @@ class _PreviewCard extends StatelessWidget {
     final scaler = MediaQuery.textScalerOf(context);
 
     final content = Padding(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final iconSize = math.min(64.0, constraints.maxWidth);
@@ -195,18 +195,17 @@ class _PreviewCard extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               SizedBox(
-                height: scaler.scale(13) * 2.5,
+                height: scaler.scale(12) * 3.6,
                 child: Center(
                   child: definition == null
                       ? const BadgeSkeletonLine(58, 10)
                       : Text(
                           definition.nameVi,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                          maxLines: 3,
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             color: NeuroBadgeTheme.ink,
-                            fontSize: 13,
+                            fontSize: 12,
                             height: 1.2,
                             fontWeight: FontWeight.w600,
                           ),

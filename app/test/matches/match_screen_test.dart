@@ -1,10 +1,14 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/services.dart' show FontLoader, rootBundle;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_tri_tue/auth/auth_controller.dart';
 import 'package:game_tri_tue/auth/auth_models.dart';
+import 'package:game_tri_tue/badges/badge_level_up_screen.dart';
+import 'package:game_tri_tue/badges/badge_models.dart';
 import 'package:game_tri_tue/core/api_client.dart';
 import 'package:game_tri_tue/core/daily_progress.dart';
 import 'package:game_tri_tue/core/neuro_theme.dart';
@@ -22,6 +26,91 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async {
+    final font = FontLoader('Source Sans 3');
+    for (final weight in ['Regular', 'Medium', 'SemiBold', 'Bold']) {
+      font.addFont(rootBundle.load('assets/fonts/SourceSans3-$weight.ttf'));
+    }
+    await font.load();
+  });
+
+  testWidgets('keeps the empty puzzle metric clear of the card edge', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    FlutterSecureStorage.setMockInitialValues({});
+    final games = _PracticeApi()..bestPuzzleScore = null;
+    await _pumpGameHome(tester, games, textScale: 1.5);
+
+    final puzzleCard = find.byWidgetPredicate(
+      (widget) => widget is Material && widget.color == NeuroTheme.slidingFill,
+    );
+    final caroCard = find.byWidgetPredicate(
+      (widget) => widget is Material && widget.color == NeuroTheme.caroFill,
+    );
+    final puzzleMetric = find.descendant(
+      of: puzzleCard,
+      matching: find.textContaining('Chưa có điểm'),
+    );
+    await tester.ensureVisible(puzzleMetric);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getBottomLeft(puzzleCard).dy -
+          tester.getBottomLeft(puzzleMetric).dy,
+      greaterThanOrEqualTo(16),
+    );
+    const emptyMetric = 'Chưa có điểm';
+    expect(find.text(emptyMetric), findsOneWidget);
+    final paragraph = tester.renderObject<RenderParagraph>(puzzleMetric);
+    expect(
+      paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: 0, extentOffset: emptyMetric.length),
+      ),
+      hasLength(1),
+    );
+    expect(tester.getSize(puzzleCard).height, tester.getSize(caroCard).height);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('shows pending badge awards one at a time from Home', (
+    tester,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final games = _AwardPracticeApi();
+    await _pumpGameHome(tester, games);
+
+    final celebrations = find.byType(BadgeLevelUpScreen, skipOffstage: false);
+    expect(celebrations, findsOneWidget);
+    expect(tester.widget<BadgeLevelUpScreen>(celebrations).award.tier, 1);
+
+    await tester.tap(find.text('Xem huy hiệu'));
+    await tester.pumpAndSettle();
+    final detailBack = find.text('Tất cả huy hiệu');
+    expect(detailBack, findsOneWidget);
+    expect(celebrations, findsOneWidget);
+
+    await tester.tap(detailBack);
+    await tester.pumpAndSettle();
+    expect(tester.widget<BadgeLevelUpScreen>(celebrations).award.tier, 1);
+    await tester.tap(find.text('Nhận thưởng'));
+    for (var frame = 0; frame < 20; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(celebrations.evaluate().length, lessThanOrEqualTo(1));
+    }
+    await tester.pumpAndSettle();
+    expect(celebrations, findsOneWidget);
+    expect(tester.widget<BadgeLevelUpScreen>(celebrations).award.tier, 2);
+    expect(games.claims, ['award-1']);
+
+    await tester.tap(find.text('Nhận thưởng'));
+    await tester.pumpAndSettle();
+    expect(celebrations, findsNothing);
+    expect(games.claims, ['award-1', 'award-2']);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('reviews a completed daily challenge from its success card', (
     tester,
   ) async {
@@ -368,6 +457,55 @@ void main() {
     },
   );
 
+  testWidgets('shows both Sudoku showcases while waiting and playing', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(360, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final semantics = tester.ensureSemantics();
+    final api = _Fixture(initial: _snapshot('waiting', 3, showcase: true));
+    final auth = AuthController(api: api, tokenStore: api);
+    await auth.login('guest', 'test password');
+    final controller = MatchController(api, auth);
+    await controller.connect();
+    await tester.pumpWidget(
+      MaterialApp(home: MatchScreen(controller: controller)),
+    );
+    await tester.pumpAndSettle();
+
+    final ownBadges = find.bySemanticsLabel(RegExp('Thợ Giải.*Bạc'));
+    final opponentBadges = find.bySemanticsLabel(RegExp('Kỷ Lục Gia.*Vàng'));
+    expect(find.text('@guest'), findsOneWidget);
+    expect(find.text('@host'), findsOneWidget);
+    expect(ownBadges, findsOneWidget);
+    expect(opponentBadges, findsOneWidget);
+    await tester.tap(opponentBadges);
+    await tester.pumpAndSettle();
+    expect(find.text('Kỷ Lục Gia'), findsOneWidget);
+    expect(find.text('Cấp Vàng'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Kỷ Lục Gia'))).pop();
+    await tester.pumpAndSettle();
+
+    api.socket.push(_snapshot('playing', 4, showcase: true));
+    await tester.pumpAndSettle();
+    expect(ownBadges, findsOneWidget);
+    expect(opponentBadges, findsOneWidget);
+    expect(find.byType(SudokuGrid), findsOneWidget);
+    expect(find.textContaining('Thời gian'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    api.socket.push(_snapshot('playing', 5));
+    await tester.pumpAndSettle();
+    expect(ownBadges, findsNothing);
+    expect(opponentBadges, findsNothing);
+    expect(find.byType(SudokuGrid), findsOneWidget);
+
+    semantics.dispose();
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    auth.dispose();
+  });
+
   testWidgets('clears pencil marks on a blank cell without sending a move', (
     tester,
   ) async {
@@ -406,6 +544,7 @@ MatchSnapshot _snapshot(
   bool ready = false,
   String? outcome,
   int eloAfter = 1016,
+  bool showcase = false,
 }) {
   Map<String, dynamic> player(String username, bool isReady) => {
     'username': username,
@@ -415,6 +554,18 @@ MatchSnapshot _snapshot(
     'durationSec': null,
     'mistakes': 0,
     'score': null,
+    if (showcase)
+      'showcase': [
+        if (username == 'guest')
+          {'badgeId': 'solver', 'nameVi': 'Thợ Giải', 'icon': 'grid', 'tier': 2}
+        else
+          {
+            'badgeId': 'record',
+            'nameVi': 'Kỷ Lục Gia',
+            'icon': 'bolt',
+            'tier': 3,
+          },
+      ],
   };
   final serverNow = DateTime.now().millisecondsSinceEpoch;
   return MatchSnapshot.fromJson({
@@ -541,17 +692,49 @@ class _Channel implements MatchSocket {
   }
 }
 
+Future<void> _pumpGameHome(
+  WidgetTester tester,
+  _PracticeApi games, {
+  double textScale = 1,
+}) async {
+  final api = _Fixture();
+  final auth = AuthController(api: api, tokenStore: api);
+  addTearDown(auth.dispose);
+  await auth.login('guest', 'test password');
+  await tester.pumpWidget(
+    ChangeNotifierProvider<AuthController>.value(
+      value: auth,
+      child: MaterialApp(
+        theme: NeuroTheme.light(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
+        home: GameHome(
+          sudokuApi: games,
+          competitionApi: games,
+          health: const SizedBox.shrink(),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
 class _PracticeApi extends ApiClient {
   bool sudokuDone = false;
+  int? bestPuzzleScore = 1280;
+
   @override
   Future<ScoreHistoryPage> scoreHistory(
     String token,
     ScoreGame? game,
     int page,
-  ) async => const ScoreHistoryPage(
-    entries: [],
+  ) async => ScoreHistoryPage(
+    entries: const [],
     stats: [
-      GameScoreStats(
+      const GameScoreStats(
         game: ScoreGame.rubik,
         played: 0,
         bestScore: null,
@@ -559,8 +742,8 @@ class _PracticeApi extends ApiClient {
       ),
       GameScoreStats(
         game: ScoreGame.puzzle,
-        played: 1,
-        bestScore: 1280,
+        played: bestPuzzleScore == null ? 0 : 1,
+        bestScore: bestPuzzleScore,
         wins: 0,
       ),
     ],
@@ -615,5 +798,71 @@ class _PracticeApi extends ApiClient {
       ],
       'badges': [],
     });
+  }
+}
+
+class _AwardPracticeApi extends _PracticeApi {
+  final claims = <String>[];
+  static const _catalog = [
+    BadgeDefinition(
+      id: 'never_tired',
+      nameVi: 'Bất Tận Đế Vương',
+      group: BadgeGroup.dedication,
+      icon: 'hourglass',
+      metricKey: 'playtime',
+      thresholds: [120, 180, 300],
+      unit: 'phút',
+      descriptionVi: 'Chơi đủ thời gian để mở huy hiệu.',
+      ctaTarget: 'sudoku',
+    ),
+  ];
+  static const _awards = [
+    BadgePendingAward(
+      eventId: 'award-1',
+      badgeId: 'never_tired',
+      previousTier: 0,
+      tier: 1,
+      xp: 20,
+    ),
+    BadgePendingAward(
+      eventId: 'award-2',
+      badgeId: 'never_tired',
+      previousTier: 1,
+      tier: 2,
+      xp: 40,
+    ),
+  ];
+
+  @override
+  Future<BadgeSnapshot> badgeSnapshot(String token) async => BadgeSnapshot(
+    catalogVersion: 1,
+    catalog: _catalog,
+    progress: [
+      BadgeProgress(
+        badgeId: 'never_tired',
+        value: 180,
+        tier: 2,
+        claimedTiers: [
+          for (final award in _awards)
+            if (claims.contains(award.eventId)) award.tier,
+        ],
+      ),
+    ],
+    badgeXp: _claimedXp,
+    pending: [
+      for (final award in _awards)
+        if (!claims.contains(award.eventId)) award,
+    ],
+    syncedAt: DateTime.utc(2026, 12, 7),
+  );
+
+  int get _claimedXp => _awards
+      .where((award) => claims.contains(award.eventId))
+      .fold(0, (xp, award) => xp + award.xp);
+
+  @override
+  Future<int> claimBadge(String token, String eventId) async {
+    claims.add(eventId);
+    return _claimedXp;
   }
 }

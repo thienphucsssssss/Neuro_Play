@@ -25,6 +25,7 @@ abstract final class NeuroBadgeTheme {
   static const nextFill = Color(0xFFFFF6D6);
   static const nextBorder = Color(0xFFE5B93C);
   static const celebration = Color(0xFF3B52B8);
+  static const celebrationLight = Color(0xFF5269D1);
   static const celebrationGold = Color(0xFFFFD966);
   static const celebrationText = Color(0xFFF1F4FF);
 
@@ -52,6 +53,7 @@ abstract final class NeuroBadgeTheme {
     glyph: Color(0xFF27313F),
     progress: Color(0xFF8A97A8),
   );
+  static const silverHighlight = Color(0xFFF4F8FF);
   static const goldFill = Color(0xFFF4BE2C);
   static const goldBorder = Color(0xFFA87400);
   static const gold = (

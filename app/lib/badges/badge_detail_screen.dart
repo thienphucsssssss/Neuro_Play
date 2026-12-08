@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../games/game_widgets.dart' show roundTime;
 import 'badge_icon.dart';
 import 'badge_models.dart';
 import 'badge_theme.dart';
@@ -64,7 +65,7 @@ class BadgeDetailScreen extends StatelessWidget {
                 16,
               ),
               children: [
-                _BadgeHeading(badge: badge, tier: progress.tier),
+                _BadgeHeading(badge: badge, progress: progress),
                 const SizedBox(height: 16),
                 if (nextTier == null)
                   const _CompletedBadge()
@@ -166,76 +167,95 @@ class BadgeDetailScreen extends StatelessWidget {
 }
 
 class _BadgeHeading extends StatelessWidget {
-  const _BadgeHeading({required this.badge, required this.tier});
+  const _BadgeHeading({required this.badge, required this.progress});
 
   final BadgeDefinition badge;
-  final int tier;
+  final BadgeProgress progress;
 
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      DecoratedBox(
-        decoration: const BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: RadialGradient(
-            colors: [NeuroBadgeTheme.card, NeuroBadgeTheme.halo],
+  Widget build(BuildContext context) {
+    final tier = progress.tier;
+    final bestTime = progress.value;
+    return Column(
+      children: [
+        DecoratedBox(
+          decoration: const BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: RadialGradient(
+              colors: [NeuroBadgeTheme.card, NeuroBadgeTheme.halo],
+            ),
           ),
-        ),
-        child: SizedBox.square(
-          dimension: 166,
-          child: Center(
-            child: BadgeIcon(icon: badge.icon, tier: tier, size: 150),
-          ),
-        ),
-      ),
-      const SizedBox(height: 10),
-      Semantics(
-        header: true,
-        child: Text(
-          badge.nameVi,
-          textAlign: TextAlign.center,
-          style: const TextStyle(
-            color: NeuroBadgeTheme.ink,
-            fontSize: 26,
-            height: 1.12,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-      ),
-      const SizedBox(height: 6),
-      DecoratedBox(
-        decoration: BoxDecoration(
-          color: NeuroBadgeTheme.tier(tier).fill,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          child: Text(
-            tier == 0 ? badgeTierLabel(tier) : 'Cấp ${badgeTierLabel(tier)}',
-            style: TextStyle(
-              color: tier == 0
-                  ? NeuroBadgeTheme.muted
-                  : NeuroBadgeTheme.tier(tier).glyph,
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
+          child: SizedBox.square(
+            dimension: 166,
+            child: Center(
+              child: BadgeIcon(icon: badge.icon, tier: tier, size: 150),
             ),
           ),
         ),
-      ),
-      const SizedBox(height: 8),
-      Text(
-        badge.descriptionVi,
-        maxLines: 3,
-        overflow: TextOverflow.ellipsis,
-        textAlign: TextAlign.center,
-        style: const TextStyle(
-          color: NeuroBadgeTheme.secondaryInk,
-          fontSize: 15,
-          height: 1.35,
+        const SizedBox(height: 10),
+        Semantics(
+          header: true,
+          child: Text(
+            badge.nameVi,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: NeuroBadgeTheme.ink,
+              fontSize: 26,
+              height: 1.12,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
         ),
-      ),
-    ],
-  );
+        const SizedBox(height: 6),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: NeuroBadgeTheme.tier(tier).fill,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            child: Text(
+              tier == 0 ? badgeTierLabel(tier) : 'Cấp ${badgeTierLabel(tier)}',
+              style: TextStyle(
+                color: tier == 0
+                    ? NeuroBadgeTheme.muted
+                    : NeuroBadgeTheme.tier(tier).glyph,
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          badge.descriptionVi,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            color: NeuroBadgeTheme.secondaryInk,
+            fontSize: 15,
+            height: 1.35,
+          ),
+        ),
+        if (badge.lowerIsBetter &&
+            badge.unit == 'giây' &&
+            bestTime != null &&
+            bestTime > 0) ...[
+          const SizedBox(height: 6),
+          Text(
+            'Kỷ lục của bạn: ${roundTime(Duration(seconds: bestTime))}',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: NeuroBadgeTheme.secondaryInk,
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
 }
 
 class _NextTier extends StatelessWidget {
@@ -380,8 +400,7 @@ class _Milestone extends StatelessWidget {
     final target =
         '${badgeTierLabel(tier)} · ${badgeTarget(badge, tier)} ${badge.unit}'
             .trimRight();
-    final reward =
-        '+${badgeTierXp(tier)} XP${tier == 3 ? ' · Khung avatar vàng' : ''}';
+    final reward = '+${badgeTierXp(tier)} XP';
     final status = reached
         ? 'Đã đạt'
         : remaining == null

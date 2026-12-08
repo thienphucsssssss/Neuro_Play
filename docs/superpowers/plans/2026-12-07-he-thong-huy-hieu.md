@@ -10,6 +10,8 @@
 
 **Mẫu UI đã chọn** · Mẫu 1 cho khối Huy hiệu trong Hồ sơ và mẫu 2 cho bộ sưu tập huy hiệu.
 
+**Cập nhật sau nghiệm thu** · Các quyết định mới về mẫu số, bốn huy hiệu được bật lại và danh sách huy hiệu đang ẩn nằm trong [Huy hiệu hiển thị trong Neuro Play](../../badges-availability.md). Giao diện Hồ sơ dùng một bộ sưu tập huy hiệu.
+
 **Đặc tả** · [Neuro Play Đặc tả hệ thống huy hiệu v2.0](<C:/Users/starg/Downloads/Neuro Play Đặc tả hệ thống huy hiệu.md>). Dùng danh mục mục 3, token mục 4, luồng mục 5–8 và tiêu chí nghiệm thu mục 9–10. Mẫu Claude Artifact chưa mở được trong phiên này. Các đoạn chỉ dẫn nền tảng trong tệp đã được người dùng xác nhận là phần thừa.
 
 ## Quyết định đưa vào plan
