@@ -1,109 +1,194 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/neuro_theme.dart';
-import 'color_scan.dart';
 import 'cube.dart';
 import 'cube_labels.dart';
 
+Future<int?> chooseCubeStickerColor(
+  BuildContext context, {
+  required CubeFace face,
+  int? faceNumber,
+  required int cell,
+  required CubeFace? current,
+  bool allowClear = false,
+}) => showModalBottomSheet<int>(
+  context: context,
+  showDragHandle: true,
+  useSafeArea: true,
+  isScrollControlled: true,
+  builder: (context) => SingleChildScrollView(
+    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          'Mặt ${faceNumber ?? face.label}, hàng ${cell ~/ 3 + 1}, cột ${cell % 3 + 1}',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        for (final color in CubeFace.values)
+          ListTile(
+            leading: CircleAvatar(backgroundColor: color.color, radius: 12),
+            title: Text(color.colorLabel),
+            selected: current == color,
+            trailing: current == color ? const Icon(Icons.check) : null,
+            onTap: () => Navigator.pop(context, color.index),
+          ),
+        if (allowClear)
+          TextButton(
+            onPressed: () => Navigator.pop(context, -1),
+            child: const Text('Xóa màu ô'),
+          ),
+      ],
+    ),
+  ),
+);
+
 class CubeFaceReview extends StatelessWidget {
   const CubeFaceReview({
-    required this.face,
-    required this.samples,
+    required this.faceNumber,
+    required this.colors,
+    required this.calibrated,
+    required this.flagged,
+    required this.onEdit,
+    required this.onRetake,
+    required this.onDelete,
     required this.similarFaces,
+    this.latest = false,
     super.key,
   });
 
-  final CubeFace face;
-  final List<Rgb> samples;
-  final List<CubeFace> similarFaces;
+  final int faceNumber;
+  final List<CubeFace?> colors;
+  final bool calibrated;
+  final Set<int> flagged;
+  final List<int> similarFaces;
+  final ValueChanged<int>? onEdit;
+  final VoidCallback? onRetake;
+  final VoidCallback? onDelete;
+  final bool latest;
 
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-    child: Column(
-      spacing: 12,
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'Kiểm tra mặt ${face.label.toLowerCase()}',
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
-        Text(
-          'Đối chiếu 9 ô với khối thật. Tâm có vòng tròn cần khớp màu ${face.colorLabel.toLowerCase()}.',
-        ),
-        Center(
-          child: SizedBox(
-            width: 144,
-            child: Semantics(
-              image: true,
-              label: 'Lưới 3 nhân 3 màu đọc từ ảnh',
-              child: Column(
-                spacing: 3,
-                children: [
-                  for (var row = 0; row < 3; row++)
-                    Row(
-                      spacing: 3,
-                      children: [
-                        for (var column = 0; column < 3; column++)
-                          Expanded(
-                            child: _SampleTile(
-                              sample: samples[row * 3 + column],
-                              center: row == 1 && column == 1,
-                            ),
-                          ),
-                      ],
-                    ),
-                ],
+  Widget build(BuildContext context) {
+    final clearCount = colors.whereType<CubeFace>().length;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          spacing: 10,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              latest ? 'Mặt vừa chụp' : 'Mặt $faceNumber đã lưu',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            Text(
+              '$clearCount/9 ô có màu'
+              '${flagged.isEmpty ? '' : ' · ${flagged.length} ô cần kiểm tra'}',
+            ),
+            Text(
+              !calibrated
+                  ? 'Màu ước lượng. App sẽ đối chiếu theo sáu tâm khi quét xong.'
+                  : 'Chạm ô cần sửa. Đối chiếu với khối thật.',
+            ),
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 205),
+                child: Column(
+                  spacing: 4,
+                  children: [
+                    for (var row = 0; row < 3; row++)
+                      Row(
+                        spacing: 4,
+                        children: [
+                          for (var col = 0; col < 3; col++)
+                            Expanded(child: _tile(row * 3 + col)),
+                        ],
+                      ),
+                  ],
+                ),
               ),
             ),
-          ),
+            if (similarFaces.isNotEmpty)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  'Màu tâm gần với mặt ${similarFaces.join(', ')} đã lưu. Kiểm tra xem có chụp trùng mặt.',
+                  style: const TextStyle(color: NeuroTheme.error),
+                ),
+              ),
+            OutlinedButton(
+              onPressed: onRetake,
+              child: const Text('Chụp lại mặt này'),
+            ),
+            TextButton.icon(
+              onPressed: onDelete,
+              style: TextButton.styleFrom(foregroundColor: NeuroTheme.error),
+              icon: const Icon(Icons.delete_outline),
+              label: const Text('Xóa mặt này'),
+            ),
+          ],
         ),
-        if (similarFaces.isNotEmpty)
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              'Màu tâm gần với mặt ${similarFaces.map((face) => face.label.toLowerCase()).join(', ')} đã lưu. Kiểm tra xem bạn có chụp trùng mặt.',
-              style: const TextStyle(color: NeuroTheme.error),
+      ),
+    );
+  }
+
+  Widget _tile(int index) {
+    final known = colors[index];
+    final check = flagged.contains(index);
+    final action = onEdit == null ? null : () => onEdit!(index);
+    return AspectRatio(
+      aspectRatio: 1,
+      child: Semantics(
+        label:
+            'Hàng ${index ~/ 3 + 1}, cột ${index % 3 + 1}'
+            ', ${known?.colorLabel ?? 'chưa có màu'}',
+        button: true,
+        enabled: action != null,
+        onTap: action,
+        excludeSemantics: true,
+        child: Material(
+          color: known?.color ?? Colors.transparent,
+          shape: RoundedRectangleBorder(
+            side: BorderSide(
+              color: check ? NeuroTheme.ink : NeuroTheme.outline,
+            ),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: InkWell(
+            onTap: action,
+            borderRadius: BorderRadius.circular(6),
+            child: Center(
+              child: known == null
+                  ? const EmptyStickerMark()
+                  : index == 4
+                  ? const CircleAvatar(
+                      radius: 5,
+                      backgroundColor: Colors.white,
+                      child: CircleAvatar(
+                        radius: 3,
+                        backgroundColor: NeuroTheme.ink,
+                      ),
+                    )
+                  : null,
             ),
           ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, true),
-          child: const Text('Dùng mặt này'),
         ),
-        OutlinedButton(
-          onPressed: () => Navigator.pop(context, false),
-          child: const Text('Chụp lại mặt này'),
-        ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
-class _SampleTile extends StatelessWidget {
-  const _SampleTile({required this.sample, required this.center});
+class EmptyStickerMark extends StatelessWidget {
+  const EmptyStickerMark({this.compact = false, super.key});
 
-  final Rgb sample;
-  final bool center;
+  final bool compact;
 
   @override
-  Widget build(BuildContext context) => AspectRatio(
-    aspectRatio: 1,
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        color: Color.fromARGB(255, sample.red, sample.green, sample.blue),
-        border: Border.all(color: NeuroTheme.outline),
-        borderRadius: BorderRadius.circular(NeuroTheme.controlRadius),
-      ),
-      child: center
-          ? const Center(
-              child: CircleAvatar(
-                radius: 9,
-                backgroundColor: Colors.white,
-                child: CircleAvatar(radius: 5, backgroundColor: NeuroTheme.ink),
-              ),
-            )
-          : null,
+  Widget build(BuildContext context) => Center(
+    child: Icon(
+      Icons.remove_rounded,
+      size: compact ? 11 : 20,
+      color: NeuroTheme.muted,
     ),
   );
 }

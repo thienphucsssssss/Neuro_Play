@@ -10,6 +10,8 @@ import 'cube_practice_screen.dart';
 import 'cube_ranked_screen.dart';
 import 'cube_solution_screen.dart';
 import 'cube_solve_api.dart';
+import 'scan_face_review.dart';
+import 'scan_orientation.dart';
 import 'scan_screen.dart';
 
 class CubeEntryScreen extends StatelessWidget {
@@ -18,10 +20,10 @@ class CubeEntryScreen extends StatelessWidget {
   final RequestCubeSolution solve;
   final CubeRankedScreen? ranked;
 
-  void _review(BuildContext context, {List<List<Rgb>>? photos}) {
+  void _review(BuildContext context, {CubeScanResult? scan}) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => CubeReviewScreen(solve: solve, photos: photos),
+        builder: (_) => CubeReviewScreen(solve: solve, scan: scan),
       ),
     );
   }
@@ -53,12 +55,12 @@ class CubeEntryScreen extends StatelessWidget {
       OutlinedButton.icon(
         onPressed: () async {
           final photos = await Navigator.of(context).push(
-            MaterialPageRoute<List<List<Rgb>>>(
+            MaterialPageRoute<CubeScanResult>(
               builder: (_) => const CubeScanScreen(),
             ),
           );
           if (context.mounted && photos != null) {
-            _review(context, photos: photos);
+            _review(context, scan: photos);
           }
         },
         icon: const Icon(Icons.camera_alt_outlined),
@@ -73,86 +75,80 @@ class CubeEntryScreen extends StatelessWidget {
 }
 
 class CubeReviewScreen extends StatefulWidget {
-  const CubeReviewScreen({required this.solve, this.photos, super.key});
+  const CubeReviewScreen({required this.solve, this.scan, super.key});
 
   final RequestCubeSolution solve;
-  final List<List<Rgb>>? photos;
+  final CubeScanResult? scan;
 
   @override
   State<CubeReviewScreen> createState() => _CubeReviewScreenState();
 }
 
 class _CubeReviewScreenState extends State<CubeReviewScreen> {
-  late var _photos = widget.photos;
-  late ColorScan? _scan = _photos == null ? null : classifyCubeColors(_photos!);
-  final _edits = <int, CubeFace?>{};
+  late var _photos = widget.scan?.photos;
+
+  late final _edits = {...?widget.scan?.edits};
+  late final _uncertain = {...?widget.scan?.uncertain};
   CubeFace _selectedFace = CubeFace.u;
   bool _busy = false;
   String? _error;
 
-  List<CubeFace?> get _stickers => List.generate(
+  List<CubeFace?> _stickers(ColorScan? scan) => List.generate(
     54,
-    (i) => _edits.containsKey(i) ? _edits[i] : _scan?.predictions[i].face,
+    (i) => _edits.containsKey(i)
+        ? _edits[i]
+        : scan == null || _check(i, scan)
+        ? null
+        : scan.physicalColors[scan.predictions[i].face],
   );
 
-  bool _check(int index) {
-    if (_edits.containsKey(index)) return false;
-    final scan = _scan;
-    if (scan == null) return false;
-    final face = CubeFace.values[index ~/ 9];
-    return scan.predictions[index].confidence < lowConfidence ||
+  bool _check(int index, ColorScan? scan) {
+    if (scan == null || _edits.containsKey(index)) return false;
+    final predicted = scan.predictions[index];
+    return _uncertain.contains(index) ||
+        !scan.physicalColors.containsKey(predicted.face) ||
+        predicted.confidence < lowConfidence ||
         index % 9 == 4 &&
             scan.centerConflicts.any(
-              (pair) => pair.$1 == face || pair.$2 == face,
+              (pair) => pair.$1 == predicted.face || pair.$2 == predicted.face,
             );
   }
 
   Future<void> _retake() async {
     final photos = await Navigator.of(context).push(
-      MaterialPageRoute<List<List<Rgb>>>(
-        builder: (_) => CubeScanScreen(initialFaces: _photos),
+      MaterialPageRoute<CubeScanResult>(
+        builder: (_) => CubeScanScreen(
+          initial: CubeScanResult(
+            _photos!,
+            uncertain: _uncertain,
+            edits: _edits,
+          ),
+        ),
       ),
     );
     if (!mounted || photos == null) return;
     setState(() {
-      _photos = photos;
-      _scan = classifyCubeColors(photos);
+      _photos = photos.photos;
+      _edits
+        ..clear()
+        ..addAll(photos.edits);
+      _uncertain
+        ..clear()
+        ..addAll(photos.uncertain);
       _error = null;
     });
   }
 
   Future<void> _edit(int index, CubeFace? current) async {
-    final face = CubeFace.values[index ~/ 9];
-    final cell = index % 9;
-    final choice = await showModalBottomSheet<int>(
-      context: context,
-      showDragHandle: true,
-      useSafeArea: true,
-      isScrollControlled: true,
-      builder: (context) => SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'Mặt ${face.label}, hàng ${cell ~/ 3 + 1}, cột ${cell % 3 + 1}',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            for (final color in CubeFace.values)
-              ListTile(
-                leading: _Swatch(color: color.color),
-                title: Text(color.colorLabel),
-                selected: current == color,
-                trailing: current == color ? const Icon(Icons.check) : null,
-                onTap: () => Navigator.of(context).pop(color.index),
-              ),
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(-1),
-              child: const Text('Xóa màu ô'),
-            ),
-          ],
-        ),
-      ),
+    final choice = await chooseCubeStickerColor(
+      context,
+      face: CubeFace.values[index ~/ 9],
+      cell: index % 9,
+      faceNumber: _photos == null
+          ? null
+          : cubeScanNumber(CubeFace.values[index ~/ 9]),
+      current: current,
+      allowClear: true,
     );
     if (!mounted || choice == null) return;
     setState(() {
@@ -161,18 +157,35 @@ class _CubeReviewScreenState extends State<CubeReviewScreen> {
     });
   }
 
-  Future<void> _solve(List<CubeFace?> stickers) async {
+  Future<void> _solve(
+    List<CubeFace?> stickers,
+    Map<CubeFace, CubeFace>? physicalColors,
+  ) async {
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      final cube = CubeState.parse(stickers.map((face) => face!.letter).join());
+      final positions = physicalColors?.map(
+        (position, color) => MapEntry(color, position),
+      );
+      final cube = CubeState.parse(
+        stickers
+            .map(
+              (color) =>
+                  (positions == null ? color! : positions[color]!).letter,
+            )
+            .join(),
+      );
       final moves = await widget.solve(cube);
       if (!mounted) return;
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (_) => CubeSolutionScreen(start: cube, moves: moves),
+          builder: (_) => CubeSolutionScreen(
+            start: cube,
+            moves: moves,
+            colorFaces: physicalColors ?? const {},
+          ),
         ),
       );
     } on Exception catch (error) {
@@ -184,26 +197,53 @@ class _CubeReviewScreenState extends State<CubeReviewScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final stickers = _stickers;
+    final photos = _photos;
+    final colors = photos == null
+        ? null
+        : scanCenterColors(photos, _uncertain, _edits);
+    final scan = photos == null
+        ? null
+        : classifyCubeColors(photos, physicalColors: colors);
+    final stickers = _stickers(scan);
     final counts = CubeColorCounts(stickers);
-    final conflicts = _scan?.centerConflicts ?? const [];
-    final misplaced = counts.misplacedCenters.where(
-      (face) => stickers[face.centerIndex] != null,
-    );
-    final flagged = List.generate(54, _check);
+    final conflicts = (scan?.centerConflicts ?? const <CenterConflict>[])
+        .where(
+          (pair) =>
+              _edits[pair.$1.centerIndex] == null ||
+              _edits[pair.$2.centerIndex] == null,
+        )
+        .toList();
+    final misplaced = scan != null
+        ? const <CubeFace>[]
+        : counts.misplacedCenters.where(
+            (face) => stickers[face.centerIndex] != null,
+          );
+    final duplicateCenters =
+        colors != null && colors.values.toSet().length != colors.length;
+    final ready =
+        counts.missing == 0 &&
+        counts.differences.isEmpty &&
+        conflicts.isEmpty &&
+        (colors == null
+            ? counts.misplacedCenters.isEmpty
+            : colors.length == 6 && !duplicateCenters);
+    final flagged = List.generate(54, (i) => _check(i, scan));
     final checkCount = flagged.where((value) => value).length;
     return LocalGamePage(
       title: 'Kiểm tra màu',
       maxWidth: 640,
       children: [
         Text(
-          _scan == null ? 'Nhập màu cho 54 ô' : 'Kiểm tra 54 ô màu',
+          scan == null ? 'Nhập màu cho 54 ô' : 'Kiểm tra 54 ô màu',
           style: Theme.of(context).textTheme.headlineMedium,
         ),
         const Text(
           'Chạm một ô để đổi màu. Chọn tên mặt bên dưới để chỉnh trên các ô lớn hơn.',
         ),
-        if (checkCount != 0) Text('Có $checkCount ô đánh dấu ! cần xem lại.'),
+        if (checkCount != 0)
+          Text(
+            'Có $checkCount ô camera chưa đọc rõ. Chạm vào ô trống để chọn màu.',
+          ),
         _CubeNet(
           stickers: stickers,
           flagged: flagged,
@@ -260,16 +300,18 @@ class _CubeReviewScreenState extends State<CubeReviewScreen> {
           Text(
             'Màu tâm cần sửa ở mặt ${misplaced.map((face) => face.label.toLowerCase()).join(', ')}.',
           ),
+        if (duplicateCenters)
+          const Text(
+            'Có nhiều mặt cùng màu tâm. Kiểm tra và sửa màu tâm hoặc chụp lại mặt.',
+          ),
         if (conflicts.isNotEmpty)
           Text(
-            'Camera chưa phân biệt được màu tâm của ${conflicts.map((pair) => '${pair.$1.colorLabel.toLowerCase()} và ${pair.$2.colorLabel.toLowerCase()}').join(', ')}. Hãy chụp lại các mặt này.',
+            'Camera chưa phân biệt được màu tâm của ${conflicts.map((pair) => 'mặt ${cubeScanNumber(pair.$1)} và mặt ${cubeScanNumber(pair.$2)}').join(', ')}. Hãy chọn màu tâm tương ứng với khối thật hoặc chụp lại các mặt này.',
           ),
         if (_error case final message?)
           Semantics(liveRegion: true, child: Text(message)),
         FilledButton(
-          onPressed: _busy || !counts.valid || conflicts.isNotEmpty
-              ? null
-              : () => _solve(stickers),
+          onPressed: _busy || !ready ? null : () => _solve(stickers, colors),
           child: Text(
             _busy
                 ? 'Đang tìm lời giải…'
@@ -278,7 +320,7 @@ class _CubeReviewScreenState extends State<CubeReviewScreen> {
                 : 'Thử giải lại',
           ),
         ),
-        if (_scan != null)
+        if (scan != null)
           OutlinedButton(
             onPressed: _busy ? null : _retake,
             child: const Text('Chụp lại từng mặt'),
@@ -371,7 +413,7 @@ class _FaceGrid extends StatelessWidget {
     final needsCheck = flagged[index];
     final name = color?.colorLabel.toLowerCase() ?? 'chưa có màu';
     final label =
-        'Mặt ${face.label.toLowerCase()}, hàng ${position ~/ 3 + 1}, cột ${position % 3 + 1}, $name${needsCheck ? ', cần kiểm tra' : ''}';
+        'Mặt ${face.label.toLowerCase()}, hàng ${position ~/ 3 + 1}, cột ${position % 3 + 1}, $name';
     final action = edit == null ? null : () => edit!(index, color);
     return AspectRatio(
       aspectRatio: 1,
@@ -382,7 +424,7 @@ class _FaceGrid extends StatelessWidget {
         onTap: action,
         excludeSemantics: true,
         child: Material(
-          color: color?.color ?? NeuroTheme.card,
+          color: color?.color ?? Colors.transparent,
           shape: RoundedRectangleBorder(
             side: BorderSide(
               color: needsCheck ? NeuroTheme.ink : NeuroTheme.outline,
@@ -393,8 +435,8 @@ class _FaceGrid extends StatelessWidget {
           child: InkWell(
             onTap: action,
             child: Center(
-              child: needsCheck
-                  ? const _CheckMark()
+              child: color == null
+                  ? EmptyStickerMark(compact: compact)
                   : position == 4
                   ? const _CenterMark()
                   : null,
@@ -419,17 +461,6 @@ class _Swatch extends StatelessWidget {
       shape: BoxShape.circle,
       border: Border.all(color: NeuroTheme.outline),
     ),
-  );
-}
-
-class _CheckMark extends StatelessWidget {
-  const _CheckMark();
-
-  @override
-  Widget build(BuildContext context) => const CircleAvatar(
-    radius: 7,
-    backgroundColor: NeuroTheme.ink,
-    child: Text('!', style: TextStyle(fontSize: 9, color: Colors.white)),
   );
 }
 
