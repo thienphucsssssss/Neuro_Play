@@ -15,12 +15,14 @@ class CubeWebView extends StatefulWidget {
   const CubeWebView({
     required this.renderer,
     this.onMove,
+    this.colorFaces = const {},
     this.showReload = false,
     super.key,
   });
 
   final CubeRenderController renderer;
   final ValueChanged<CubeMove>? onMove;
+  final Map<CubeFace, CubeFace> colorFaces;
   final bool showReload;
 
   @override
@@ -90,7 +92,11 @@ class _CubeWebViewState extends State<CubeWebView> {
             renderer.receive(
               generation,
               message.message,
-              colors: _colors,
+              colors: {
+                for (final face in CubeFace.values)
+                  face.letter:
+                      _colors[(widget.colorFaces[face] ?? face).letter]!,
+              },
               onMove: widget.onMove,
             );
           }

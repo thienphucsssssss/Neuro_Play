@@ -4,6 +4,7 @@ import 'package:game_tri_tue/auth/auth_models.dart';
 import 'package:game_tri_tue/games/rubik/color_scan.dart';
 import 'package:game_tri_tue/games/rubik/cube.dart';
 import 'package:game_tri_tue/games/rubik/cube_entry_screen.dart';
+import 'package:game_tri_tue/games/rubik/cube_web_view.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
@@ -53,7 +54,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: CubeReviewScreen(
-            photos: photos,
+            scan: CubeScanResult(photos),
             solve: (cube) async {
               expect(cube.facelets, CubeState.solvedFacelets);
               if (++calls == 1) {
@@ -85,6 +86,95 @@ void main() {
       expect(find.text('Lời giải 3D'), findsOneWidget);
     },
   );
+  testWidgets('keeps an uncertain sticker blank until a color is picked', (
+    tester,
+  ) async {
+    const palette = <Rgb>[
+      (red: 235, green: 232, blue: 220),
+      (red: 208, green: 35, blue: 41),
+      (red: 32, green: 165, blue: 82),
+      (red: 242, green: 222, blue: 46),
+      (red: 246, green: 125, blue: 27),
+      (red: 36, green: 67, blue: 203),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CubeReviewScreen(
+          scan: CubeScanResult(
+            [for (final c in palette) List<Rgb>.filled(9, c)],
+            uncertain: {0},
+          ),
+          solve: (_) async => [],
+        ),
+      ),
+    );
+    expect(find.text('Còn 1 ô chưa điền.'), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Giải'))
+          .onPressed,
+      isNull,
+    );
+    await _color(tester, 'Mặt trên, hàng 1, cột 1, chưa có màu', 'Trắng');
+    expect(find.text('Đã điền đủ 54 ô.'), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Giải'))
+          .onPressed,
+      isNotNull,
+    );
+  });
+  testWidgets('solves a scan beginning on blue and uses the observed palette', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const physical = <Rgb>[
+      (red: 235, green: 232, blue: 220),
+      (red: 208, green: 35, blue: 41),
+      (red: 32, green: 165, blue: 82),
+      (red: 242, green: 222, blue: 46),
+      (red: 246, green: 125, blue: 27),
+      (red: 36, green: 67, blue: 203),
+    ];
+    const mounting = [
+      CubeFace.b,
+      CubeFace.r,
+      CubeFace.u,
+      CubeFace.f,
+      CubeFace.l,
+      CubeFace.d,
+    ];
+    const move = CubeMove(CubeFace.r);
+    final state = CubeState.solved.apply(move);
+    final photos = [
+      for (final face in CubeFace.values)
+        [
+          for (final sticker in state.stickers.skip(face.index * 9).take(9))
+            physical[mounting[sticker.index].index],
+        ],
+    ];
+    CubeState? submitted;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CubeReviewScreen(
+          scan: CubeScanResult(photos),
+          solve: (cube) async {
+            submitted = cube;
+            return [move.inverse];
+          },
+        ),
+      ),
+    );
+    final solve = find.text('Giải');
+    await tester.ensureVisible(solve);
+    await tester.tap(solve);
+    await tester.pumpAndSettle();
+    expect(submitted?.facelets, state.facelets);
+    final view = tester.widget<CubeWebView>(find.byType(CubeWebView));
+    expect(view.colorFaces[CubeFace.u], CubeFace.b);
+    expect(view.colorFaces[CubeFace.f], CubeFace.u);
+  });
 }
 
 Future<void> _color(WidgetTester tester, String cell, String color) async {

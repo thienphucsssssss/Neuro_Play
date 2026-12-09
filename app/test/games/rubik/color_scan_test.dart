@@ -109,4 +109,41 @@ void main() {
       expect(result.valid, isFalse);
     },
   );
+  test('orange and red keep their hue across exposure and glare', () {
+    final photos = _samples();
+    photos[0][0] = (red: 215, green: 80, blue: 20);
+    photos[0][1] = (red: 245, green: 110, blue: 80);
+    photos[0][2] = (red: 245, green: 92, blue: 45);
+    final scan = classifyCubeColors(photos);
+    expect(scan.predictions[0].face, CubeFace.l);
+    expect(scan.predictions[1].face, CubeFace.r);
+    expect(scan.predictions[2].confidence, lessThan(lowConfidence));
+  });
+  test('maps the A15 preview samples to six sticker categories', () {
+    const screenshot = <Rgb>[
+      (red: 212, green: 210, blue: 3),
+      (red: 67, green: 133, blue: 211),
+      (red: 101, green: 147, blue: 214),
+      (red: 243, green: 102, blue: 48),
+      (red: 217, green: 217, blue: 208),
+      (red: 205, green: 212, blue: 8),
+      (red: 148, green: 140, blue: 1),
+      (red: 9, green: 159, blue: 38),
+      (red: 54, green: 121, blue: 206),
+    ];
+    expect(screenshot.map(previewStickerColor), [
+      CubeFace.d,
+      CubeFace.b,
+      CubeFace.b,
+      CubeFace.l,
+      CubeFace.u,
+      CubeFace.d,
+      CubeFace.d,
+      CubeFace.f,
+      CubeFace.b,
+    ]);
+    expect(previewStickerColor((red: 30, green: 31, blue: 32)), isNull);
+    expect(previewStickerColor((red: 235, green: 64, blue: 10)), isNull);
+    expect(previewStickerColor((red: 235, green: 45, blue: 23)), CubeFace.r);
+  });
 }

@@ -15,10 +15,12 @@ class CubeSolutionScreen extends StatefulWidget {
   const CubeSolutionScreen({
     required this.start,
     required this.moves,
+    this.colorFaces = const {},
     super.key,
   });
   final CubeState start;
   final List<CubeMove> moves;
+  final Map<CubeFace, CubeFace> colorFaces;
 
   @override
   State<CubeSolutionScreen> createState() => _CubeSolutionScreenState();
@@ -105,7 +107,7 @@ class _CubeSolutionScreenState extends State<CubeSolutionScreen> {
             style: Theme.of(context).textTheme.titleMedium
                 ?.copyWith(color: NeuroTheme.cube),
           ),
-          CubeWebView(renderer: _renderer),
+          CubeWebView(renderer: _renderer, colorFaces: widget.colorFaces),
           Semantics(
             liveRegion: true,
             child: Text(
