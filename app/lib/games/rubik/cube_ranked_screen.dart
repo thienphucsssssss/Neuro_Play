@@ -6,6 +6,7 @@ import '../../scores/score_widgets.dart';
 import '../game_widgets.dart';
 import 'cube.dart';
 import 'cube_labels.dart';
+import 'cube_notation_controls.dart';
 import 'cube_ranked_api.dart';
 import 'cube_render_controller.dart';
 import 'cube_web_view.dart';
@@ -24,7 +25,6 @@ class _CubeRankedScreenState extends State<CubeRankedScreen> {
   final _renderer = CubeRenderController(CubeState.solved);
   final _clock = Stopwatch();
   CubeRankedRound? _round;
-  CubeFace _face = CubeFace.f;
   bool _busy = false;
   String? _error;
 
@@ -73,7 +73,6 @@ class _CubeRankedScreenState extends State<CubeRankedScreen> {
           setState(() => _error = 'Khối 3D chưa đồng bộ. Hãy thử lại.');
         }
       }
-      if (move != null) setState(() => _face = move.face);
     } on Exception catch (error) {
       if (mounted) setState(() => _error = authErrorMessage(error));
     } finally {
@@ -144,46 +143,13 @@ class _CubeRankedScreenState extends State<CubeRankedScreen> {
               const LinearProgressIndicator(
                 semanticsLabel: 'Đang xác nhận với máy chủ',
               ),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                for (final face in CubeFace.values)
-                  Semantics(
-                    label: 'Mặt ${face.label.toLowerCase()}',
-                    child: ChoiceChip(
-                      label: Text(face.letter),
-                      selected: _face == face,
-                      materialTapTargetSize: MaterialTapTargetSize.padded,
-                      onSelected: _canTurn
-                          ? (_) => setState(() => _face = face)
-                          : null,
-                    ),
-                  ),
-              ],
-            ),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final (label, turns) in [
-                  ('Xoay thuận', 1),
-                  ('Xoay ngược', 3),
-                  ('Xoay 180°', 2),
-                ])
-                  OutlinedButton(
-                    onPressed: _canTurn
-                        ? () => _play(CubeMove(_face, turns: turns))
-                        : null,
-                    child: Text(label),
-                  ),
-              ],
-            ),
+            const CubeSwipeInstructions(),
+            CubeNotationControls(enabled: _canTurn, onMove: _play),
             if (round.hint case final hint?)
               Card(
                 color: NeuroTheme.cubeFill,
                 child: ListTile(
-                  title: Text('Gợi ý · $hint'),
+                  title: const Text('Gợi ý nước tiếp theo'),
                   subtitle: Text(cubeMoveDescription(hint)),
                   trailing: const Icon(Icons.chevron_right),
                   enabled: _canTurn,

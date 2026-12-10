@@ -264,15 +264,32 @@ test('ranked Rubik records one score, charges one hint per position and lists th
   assert.equal((await request(route, { accessToken: otherToken })).status, 404);
   assert.equal((await request(route + '/move', { body: { moveNo: 2, move: 'U' }, accessToken })).status, 409);
 
+  const slice = { moveNo: 1, move: 'M' };
+  const first = await request(route + '/move', { body: slice, accessToken });
+  assert.equal(first.status, 200);
+  const moved = await first.json();
+  assert.equal(moved.moveNo, 1);
+  assert.notEqual(moved.facelets, initial.facelets);
+  const replay = await request(route + '/move', { body: slice, accessToken });
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).moveNo, 1);
+  const reverse = await request(route + '/move', {
+    body: { moveNo: 2, move: "M'" }, accessToken,
+  });
+  assert.equal(reverse.status, 200);
+  const restored = await reverse.json();
+  assert.equal(restored.facelets, initial.facelets);
+  assert.equal(restored.moveNo, 2);
+
   const [[{ seed }]] = await pool.execute('SELECT seed FROM game_sessions WHERE id = ?', [initial.sessionId]);
   const solution = seed.split(' ').reverse().map(move => move.endsWith('2')
     ? move : move.endsWith("'") ? move[0] : move + "'");
   [suggested] = solution;
   const hints = await Promise.all([1, 2].map(async () =>
-    (await request(route + '/hint', { body: { moveNo: 0 }, accessToken })).json()));
+    (await request(route + '/hint', { body: { moveNo: restored.moveNo }, accessToken })).json()));
   assert.ok(hints.every(hint => hint.hintsUsed === 1 && hint.hintMove === suggested));
 
-  let state = initial;
+  let state = restored;
   for (const move of solution) {
     if (state.result) break;
     const body = { moveNo: state.moveNo + 1, move };

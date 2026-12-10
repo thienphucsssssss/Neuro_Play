@@ -2,6 +2,8 @@
 
 const bridge = (event, fields = {}) => window.CubeBridge?.postMessage(JSON.stringify({ event, ...fields }));
 const faceNames = 'URFDLB';
+const sliceAxes = { M: 'L', E: 'D', S: 'F' };
+const outerFacesByAxis = [['L', 'R'], ['D', 'U'], ['B', 'F']];
 
 function startViewer() {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -28,7 +30,10 @@ function startViewer() {
   let interactive = false;
   let pointer;
   const raycaster = new THREE.Raycaster();
-  let stickerMeshes = [];
+  const touchBox = new THREE.Box3(
+    new THREE.Vector3(-1.478, -1.478, -1.478),
+    new THREE.Vector3(1.478, 1.478, 1.478),
+  );
 
   function render() {
     const radius = 9;
@@ -89,12 +94,10 @@ function startViewer() {
       const mesh = new THREE.Mesh(surface, body);
       mesh.position.copy(normal).multiplyScalar(0.478);
       mesh.quaternion.setFromUnitVectors(towardsCamera, normal);
-      mesh.userData.sticker = index;
       boxes.get(pointKey(position)).mesh.add(mesh);
       byPosition.set(stickerKey(position, normal), index);
       return { position, normal, mesh };
     });
-    stickerMeshes = stickers.map(({ mesh }) => mesh);
     reset(step);
   }
 
@@ -106,12 +109,13 @@ function startViewer() {
 
   // Derive the destination of each colored sticker from the rendered turn.
   // An incorrect angle or layer cannot silently jump to the Dart state.
-  function rotatedState(axis, angle) {
+  function rotatedState(axis, angle, middle) {
     const result = Array(54).fill('');
     for (const { position, normal, mesh } of stickers) {
-      const rotated = position.dot(axis) === 1;
-      const end = rotated ? position.clone().applyAxisAngle(axis, angle) : position;
-      const direction = rotated ? normal.clone().applyAxisAngle(axis, angle) : normal;
+      const layer = position.dot(axis);
+      const rotation = middle ? (layer === 0 ? 0 : -angle) : (layer === 1 ? angle : 0);
+      const end = rotation ? position.clone().applyAxisAngle(axis, rotation) : position;
+      const direction = rotation ? normal.clone().applyAxisAngle(axis, rotation) : normal;
       result[byPosition.get(stickerKey(end, direction))] = mesh.material.name;
     }
     return result.join('');
@@ -134,25 +138,30 @@ function startViewer() {
   }
 
   async function turn(step) {
-    if (!/^[URFDLB][2']?$/.test(step.move)) throw new Error('Invalid move');
-    const axis = stickers[faceNames.indexOf(step.move[0]) * 9 + 4].normal;
+    if (!/^[URFDLBMES][2']?$/.test(step.move)) throw new Error('Invalid move');
+    const face = step.move[0];
+    const middle = face in sliceAxes;
+    const axis = stickers[faceNames.indexOf(sliceAxes[face] ?? face) * 9 + 4].normal;
     const angle = (step.move.endsWith("'") ? 1 : step.move.endsWith('2') ? -2 : -1) * Math.PI / 2;
-    const layer = [...boxes.values()].filter(({ position }) => position.dot(axis) === 1);
+    const layer = [...boxes.values()].filter(({ position }) => position.dot(axis) === (middle ? 0 : 1));
     for (const cubie of layer) pivot.add(cubie.mesh);
     try {
       await rotateLayer(axis, angle, step.milliseconds);
-      if (rotatedState(axis, angle) !== step.facelets) throw new Error('Turn differs from the cube model');
+      if (rotatedState(axis, angle, middle) !== step.facelets) throw new Error('Turn differs from the cube model');
     } finally {
       for (const cubie of layer) cube.add(cubie.mesh);
       pivot.quaternion.identity();
     }
+    // The facelets stay in the fixed-center frame. Carry the moved centers
+    // into the view so the final image follows the physical slice rotation.
+    if (middle) cube.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(axis, angle)).normalize();
     reset(step);
   }
 
   async function applyMove(step) {
     if (running) return;
     running = true;
-    if (pointer?.face) pointer = undefined;
+    if (pointer?.hit) pointer = undefined;
     try {
       await turn(step);
     } catch (error) {
@@ -173,30 +182,54 @@ function startViewer() {
     ), camera);
   }
 
-  function pickFace(event) {
+  function pickSticker(event) {
     if (!interactive) return null;
     castPointer(event);
-    const [hit] = raycaster.intersectObjects(stickerMeshes, false);
-    if (!hit) return null;
-    const index = hit.object.userData.sticker;
-    const { normal } = stickers[index];
-    const center = normal.clone().multiplyScalar(1.478);
-    return {
-      letter: faceNames[Math.floor(index / 9)],
-      normal,
-      center,
-      start: hit.point.clone().sub(center),
-      plane: new THREE.Plane().setFromNormalAndCoplanarPoint(normal, center),
-    };
+    const localRay = raycaster.ray.clone().applyMatrix4(cube.matrixWorld.clone().invert());
+    const point = localRay.intersectBox(touchBox, new THREE.Vector3());
+    if (!point) return null;
+    const faceAxis = [0, 1, 2].reduce((a, b) =>
+      Math.abs(point.getComponent(a)) < Math.abs(point.getComponent(b)) ? b : a);
+    const normal = new THREE.Vector3().setComponent(faceAxis, Math.sign(point.getComponent(faceAxis)));
+    return { point, normal, faceAxis };
+  }
+
+  function moveForDrag({ point, normal, faceAxis }, dx, dy) {
+    const { width, height } = canvas.getBoundingClientRect();
+    const project = (position) => cube.localToWorld(position.clone()).project(camera);
+    const start = project(point);
+    const drag = new THREE.Vector2(dx, dy).normalize();
+    let best;
+    for (const i of [0, 1, 2]) {
+      if (i === faceAxis) continue;
+      const tangent = new THREE.Vector3().setComponent(i, 1);
+      const end = project(point.clone().addScaledVector(tangent, 0.25));
+      const alignment = new THREE.Vector2((end.x - start.x) * width, (start.y - end.y) * height)
+        .normalize().dot(drag);
+      if (!best || Math.abs(alignment) > Math.abs(best.alignment)) {
+        best = { alignment, tangent };
+      }
+    }
+    if (Math.abs(best.alignment) < 0.55) return null;
+    const signedAxis = normal.clone().cross(best.tangent).multiplyScalar(Math.sign(best.alignment));
+    const axis = [0, 1, 2].find((i) => signedAxis.getComponent(i) !== 0);
+    const layer = Math.max(-1, Math.min(1, Math.round(point.getComponent(axis))));
+    const face = layer === 0 ? 'MES'[axis] : outerFacesByAxis[axis][layer === 1 ? 1 : 0];
+    const normalSign = layer || (axis === 2 ? 1 : -1);
+    return face + (signedAxis.getComponent(axis) * normalSign > 0 ? "'" : '');
   }
 
   canvas.addEventListener('pointerdown', (event) => {
-    if (pointer || interactive && running) return;
-    pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, face: pickFace(event) };
+    if (pointer) {
+      if (pointer.id !== event.pointerId) pointer.cancelled = true;
+      return;
+    }
+    if (interactive && running) return;
+    pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, hit: pickSticker(event) };
     canvas.setPointerCapture(event.pointerId);
   });
   canvas.addEventListener('pointermove', (event) => {
-    if (pointer?.id !== event.pointerId || pointer.face) return;
+    if (pointer?.id !== event.pointerId || pointer.hit || pointer.cancelled) return;
     orbitAngle -= (event.clientX - pointer.x) * 0.012;
     orbitHeight = Math.max(-1.45, Math.min(1.45, orbitHeight + (event.clientY - pointer.y) * 0.012));
     pointer.x = event.clientX;
@@ -205,20 +238,19 @@ function startViewer() {
   });
   canvas.addEventListener('pointerup', (event) => {
     if (pointer?.id !== event.pointerId) return;
-    const { face, x, y } = pointer;
+    const { hit, x, y, cancelled } = pointer;
     pointer = undefined;
-    if (!face || running || Math.hypot(event.clientX - x, event.clientY - y) < 14 || face.start.length() < 0.35) return;
-    castPointer(event);
-    const intersection = raycaster.ray.intersectPlane(face.plane, new THREE.Vector3());
-    if (!intersection) return;
-    const end = intersection.sub(face.center);
-    if (end.length() < 0.35) return;
-    const angle = Math.atan2(face.normal.dot(face.start.clone().cross(end)), face.start.dot(end));
-    if (Math.abs(angle) >= 0.28) bridge('onMoveRequested', { move: face.letter + (angle > 0 ? "'" : '') });
+    const dx = event.clientX - x;
+    const dy = event.clientY - y;
+    if (!hit || cancelled || running || Math.hypot(dx, dy) < 14) return;
+    const move = moveForDrag(hit, dx, dy);
+    if (move) bridge('onMoveRequested', { move });
   });
-  canvas.addEventListener('lostpointercapture', (event) => {
+  function cancelPointer(event) {
     if (pointer?.id === event.pointerId) pointer = undefined;
-  });
+  }
+  canvas.addEventListener('pointercancel', cancelPointer);
+  canvas.addEventListener('lostpointercapture', cancelPointer);
   canvas.addEventListener('webglcontextlost', (event) => {
     event.preventDefault();
     pointer = undefined;
@@ -232,10 +264,12 @@ function startViewer() {
     applyMove,
     reset,
     orbit: (angle) => {
+      pointer = undefined;
       orbitAngle += angle;
       render();
     },
     resetCamera: () => {
+      pointer = undefined;
       orbitAngle = 0.62;
       orbitHeight = 0.44;
       render();

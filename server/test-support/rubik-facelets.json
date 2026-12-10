@@ -10,5 +10,21 @@
   {
     "moves": ["B2", "R2", "D2", "L2", "U2", "F2"],
     "facelets": "UUDDUUUUDRRLRRRRLLBBBBFBFBFUDDUDDUDDLRRLLLLLRBFBFBFFFF"
+  },
+  {
+    "moves": ["M"],
+    "facelets": "FUFFUFFUFRRRRRRRRRDFDDFDDFDBDBBDBBDBLLLLLLLLLUBUUBUUBU"
+  },
+  {
+    "moves": ["E"],
+    "facelets": "UUUUUUUUUBBBRRRBBBRRRFFFRRRDDDDDDDDDFFFLLLFFFLLLBBBLLL"
+  },
+  {
+    "moves": ["S"],
+    "facelets": "RRRUUURRRDRDDRDDRDFFFFFFFFFLLLDDDLLLULUULUULUBBBBBBBBB"
+  },
+  {
+    "moves": ["R", "M", "E'", "S2", "F"],
+    "facelets": "UUUUUUDRDBFFBRLBFFLBLLFLLDLULUDDDDDDBBFRLFBBFRRRUBFRRR"
   }
 ]

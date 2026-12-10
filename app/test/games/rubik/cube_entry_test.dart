@@ -19,6 +19,12 @@ void main() {
     await tester.tap(find.text('Luyện tập 3×3'));
     await tester.pumpAndSettle();
     expect(find.text('Số nước: 0'), findsOneWidget);
+    expect(find.text('Xoay thuận'), findsNothing);
+    await tester.ensureVisible(find.text('Ký hiệu xoay'));
+    await tester.tap(find.text('Ký hiệu xoay'));
+    await tester.pumpAndSettle();
+    expect(find.text('Xoay thuận'), findsOneWidget);
+
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.tap(find.text('Nhập màu bằng tay'));

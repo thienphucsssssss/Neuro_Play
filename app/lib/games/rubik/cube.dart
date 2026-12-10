@@ -12,6 +12,7 @@ enum CubeFace {
   final String label;
 
   int get centerIndex => index * 9 + 4;
+  CubeFace get opposite => values[(index + 3) % values.length];
 
   static CubeFace? fromLetter(String letter) => _facesByLetter[letter];
   static final _facesByLetter = {for (final face in values) face.letter: face};
@@ -22,32 +23,41 @@ typedef CubeSticker = ({CubeVector point, CubeVector normal});
 
 final class CubeMove {
   const CubeMove(this.face, {this.turns = 1})
-    : assert(turns >= 1 && turns <= 3);
+    : assert(turns >= 1 && turns <= 3),
+      slice = null;
+
+  const CubeMove._slice(this.face, this.slice, this.turns);
 
   factory CubeMove.parse(String token) {
     final match = _notation.firstMatch(token);
     if (match == null || match[0] != token) {
       throw FormatException('Invalid cube move', token);
     }
-    return CubeMove(
-      CubeFace.fromLetter(match[1]!)!,
-      turns: switch (match[2]) {
-        '2' => 2,
-        "'" => 3,
-        _ => 1,
-      },
-    );
+    final letter = match[1]!;
+    final turns = switch (match[2]) {
+      '2' => 2,
+      "'" => 3,
+      _ => 1,
+    };
+    final axis = _sliceAxes[letter];
+    return axis == null
+        ? CubeMove(CubeFace.fromLetter(letter)!, turns: turns)
+        : CubeMove._slice(axis, letter, turns);
   }
 
-  static final _notation = RegExp(r'''^([URFDLB])([2']?)$''');
+  static final _notation = RegExp(r'''^([URFDLBMES])([2']?)$''');
+  static const _sliceAxes = {'M': CubeFace.l, 'E': CubeFace.d, 'S': CubeFace.f};
   final CubeFace face;
   final int turns;
+  final String? slice;
 
-  CubeMove get inverse => CubeMove(face, turns: 4 - turns);
+  CubeMove get inverse => slice == null
+      ? CubeMove(face, turns: 4 - turns)
+      : CubeMove._slice(face, slice, 4 - turns);
 
   @override
   String toString() =>
-      '${face.letter}${switch (turns) {
+      '${slice ?? face.letter}${switch (turns) {
         2 => '2',
         3 => "'",
         _ => '',
@@ -87,6 +97,11 @@ final class CubeState {
   bool get isSolved => facelets == solvedFacelets;
 
   CubeState apply(CubeMove move) {
+    if (move.slice != null) {
+      // Remove the rigid rotation of the centers to keep Kociemba face order.
+      return apply(CubeMove(move.face, turns: 4 - move.turns))
+          .apply(CubeMove(move.face.opposite, turns: move.turns));
+    }
     final destinations = _turns[move.face]!;
     var current = stickers;
     for (var turn = 0; turn < move.turns; turn++) {

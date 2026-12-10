@@ -96,7 +96,9 @@ class CubePractice extends ChangeNotifier {
     return _change(_board.apply(move), move, render, () {
       final next = hint;
       _history.add((before: before, move: move));
-      if (move.face == next?.face && move.turns == next?.turns) {
+      if (move.face == next?.face &&
+          move.turns == next?.turns &&
+          move.slice == next?.slice) {
         _solution = List.unmodifiable(_solution.skip(1));
       } else {
         _solution = const [];

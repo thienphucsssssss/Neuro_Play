@@ -6,6 +6,7 @@ import '../../core/neuro_theme.dart';
 import '../game_widgets.dart';
 import 'cube.dart';
 import 'cube_labels.dart';
+import 'cube_notation_controls.dart';
 import 'cube_practice.dart';
 import 'cube_render_controller.dart';
 import 'cube_solution_screen.dart';
@@ -25,7 +26,6 @@ class _CubePracticeScreenState extends State<CubePracticeScreen> {
   late final _practice = CubePractice(widget.solve);
   late final _renderer = CubeRenderController(_practice.board);
   late final _changes = Listenable.merge([_practice, _renderer]);
-  CubeFace _face = CubeFace.f;
 
   bool get _editable => _renderer.isIdle && !_practice.isMoving;
 
@@ -46,9 +46,7 @@ class _CubePracticeScreenState extends State<CubePracticeScreen> {
 
   Future<void> _play(CubeMove move) async {
     if (!_editable) return;
-    if (await _practice.play(move, _render) && mounted) {
-      setState(() => _face = move.face);
-    }
+    await _practice.play(move, _render);
   }
 
   void _watchSolution() {
@@ -66,7 +64,6 @@ class _CubePracticeScreenState extends State<CubePracticeScreen> {
     listenable: _changes,
     builder: (context, _) {
       final hint = _practice.hint;
-      final last = _practice.lastMove;
       final solved = _practice.board.isSolved;
       final canUndo = _editable && _practice.moveCount > 0;
       return LocalGamePage(
@@ -76,18 +73,12 @@ class _CubePracticeScreenState extends State<CubePracticeScreen> {
           Semantics(
             liveRegion: true,
             child: Text(
-              'Số nước: ${_practice.moveCount}${solved
-                  ? ' · Đã giải khối.'
-                  : last == null
-                  ? ''
-                  : ' · Nước vừa xoay $last'}',
+              'Số nước: ${_practice.moveCount}${solved ? ' · Đã giải khối.' : ''}',
               style: Theme.of(context).textTheme.titleMedium,
             ),
           ),
           CubeWebView(renderer: _renderer, onMove: _play, showReload: true),
-          const Text(
-            'Kéo quanh tâm mặt để xoay lớp. Kéo vùng trống để đổi góc nhìn.',
-          ),
+          const CubeSwipeInstructions(),
           if (!solved && hint == null) ...[
             if (_practice.hintError case final error?)
               Semantics(liveRegion: true, child: Text(error)),
@@ -115,9 +106,7 @@ class _CubePracticeScreenState extends State<CubePracticeScreen> {
                   children: [
                     Semantics(
                       liveRegion: true,
-                      child: Text(
-                        'Gợi ý: $hint · ${cubeMoveDescription(hint)}',
-                      ),
+                      child: Text('Gợi ý: ${cubeMoveDescription(hint)}'),
                     ),
                     Wrap(
                       spacing: 8,
@@ -137,45 +126,6 @@ class _CubePracticeScreenState extends State<CubePracticeScreen> {
                 ),
               ),
             ),
-          Text(
-            'Chọn mặt để xoay',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              for (final face in CubeFace.values)
-                Semantics(
-                  label: 'Mặt ${face.label.toLowerCase()}',
-                  child: ChoiceChip(
-                    label: Text(face.letter),
-                    selected: _face == face,
-                    materialTapTargetSize: MaterialTapTargetSize.padded,
-                    onSelected: _editable
-                        ? (_) => setState(() => _face = face)
-                        : null,
-                  ),
-                ),
-            ],
-          ),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final (label, turns) in [
-                ('Xoay thuận', 1),
-                ('Xoay ngược', 3),
-                ('Xoay 180°', 2),
-              ])
-                OutlinedButton(
-                  onPressed: _editable
-                      ? () => _play(CubeMove(_face, turns: turns))
-                      : null,
-                  child: Text(label),
-                ),
-            ],
-          ),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -200,6 +150,7 @@ class _CubePracticeScreenState extends State<CubePracticeScreen> {
               ),
             ],
           ),
+          CubeNotationControls(enabled: _editable, onMove: _play),
         ],
       );
     },
