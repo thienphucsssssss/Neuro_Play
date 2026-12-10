@@ -2,6 +2,12 @@
 
 Đồ án Lập trình thiết bị di động với Flutter, Node.js, Express, Socket.IO và MySQL.
 
+## Chuyên đề Mô hình 3D trong Rubik
+
+- [Slide thuyết trình Rubik 3D (PowerPoint)](docs/submission/rubik-3d/Rubik-3D-Neuro-Play-Android.pptx)
+- [Hướng dẫn thực hành trên giả lập Android (Word)](docs/submission/rubik-3d/Huong-dan-thuc-hanh-Rubik-3D-Neuro-Play-Android.docx)
+- Mã nguồn Rubik 3D gồm [phần Flutter](app/lib/games/rubik/) và [khung hiển thị bằng Three.js](app/assets/rubik/viewer.js).
+
 ## Chạy bản demo
 
 Yêu cầu Node.js 24, Flutter 3.50.1, Android SDK với giả lập Android và MySQL 8.4.
